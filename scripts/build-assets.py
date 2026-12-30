@@ -274,4 +274,41 @@ for n in DUN_SEL:
     if hits: dsrc.append(hits[0])
     else: print(f'  MISSING dungeon piece: {n}')
 copy_sel(dsrc, os.path.join(OUT, 'dungeon'))
+print('── P10 characters: Quaternius animated knight + modular people ──')
+# Warrior: Quaternius Animated Knight Pack (CC0) — ships with its own 12 clips, copied whole.
+shutil.copyfile(os.path.join(QUAT, 'single_knight_pack/KnightCharacter.glb'),
+                os.path.join(OUT, 'characters', 'warrior.glb'))
+print(f'  {"warrior.glb":28s} {os.path.getsize(os.path.join(OUT, "characters", "warrior.glb"))//1024}KB (copied, native clips)')
+# Modular people (CC0): rigged with 0 clips — runtime retargets KayKit clips onto them (P10 Phase 2).
+MODULAR = [
+  ('modular_men/Adventurer.glb', 'modular_men_adventurer.glb'),
+  ('modular_women/Adventurer.glb', 'modular_women_adventurer.glb'),
+  ('modular_women/Medieval.glb', 'modular_women_medieval.glb'),
+  ('modular_women/Witch.glb', 'modular_women_witch.glb'),
+  ('modular_men/King.glb', 'modular_men_king.glb'),
+  ('modular_men/Farmer.glb', 'modular_men_farmer.glb'),
+  ('modular_men/Worker.glb', 'modular_men_worker.glb'),
+  ('modular_men/Casual.glb', 'modular_men_casual.glb'),
+  ('modular_men/Casual2.glb', 'modular_men_casual2.glb'),
+  ('modular_men/Punk.glb', 'modular_men_punk.glb'),
+  ('modular_women/Casual.glb', 'modular_women_casual.glb'),
+  ('modular_women/Formal.glb', 'modular_women_formal.glb'),
+  ('modular_women/Worker.glb', 'modular_women_worker.glb'),
+  ('modular_women/Soldier.glb', 'modular_women_soldier.glb'), # spellblade base (distinct from archer's Adventurer)
+]
+for msrc, mdst in MODULAR:
+    build_pruned(os.path.join(QUAT, msrc), os.path.join(OUT, 'characters', mdst), set(), 1024)
+# Bow for archer/ranger (Quaternius Modular Weapons Pack, CC0).
+# Source GLB authors the mesh at 1/100 scale under a x100 node (renders 5.4m!) — normalize to ~1.35m.
+try:
+    from pygltflib import GLTF2 as _G2
+    _bow = _G2().load_binary(os.path.join(QUAT, 'medieval_weapons_pack/Bow_Wooden.glb'))
+    for _n in _bow.nodes:
+        if _n.name == 'Bow_Wooden':
+            _n.scale = [24.8, 24.8, 24.8]  # 5.44m -> 1.35m bow
+    _bow.save_binary(os.path.join(OUT, 'weapons', 'bow.glb'))
+    print(f'  {"bow.glb":28s} {os.path.getsize(os.path.join(OUT, "weapons", "bow.glb"))//1024}KB (scale-normalized)')
+except Exception as _e:
+    print(f'  BOW NORMALIZE FAILED: {_e}')
+
 print('DONE ->', OUT)

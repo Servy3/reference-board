@@ -140,7 +140,7 @@ input:focus{outline:2px solid var(--gold)}
 .pause-row input[type=range] { accent-color:#e8643c; width:130px; vertical-align:middle; }
 
 /* ── P9 character select ── */
-#charPick{display:flex;gap:8px;margin:2px 0 10px}
+#charPick{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:2px 0 10px}
 .char-card{flex:1;background:rgba(20,16,34,.75);border:1px solid var(--panel-edge);border-radius:12px;color:#e8ddc8;padding:9px 4px 8px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:1px;font-family:inherit;transition:border-color .15s,background .15s,transform .15s}
 .char-card:hover{border-color:#c9a45c;transform:translateY(-1px)}
 .char-card.sel{border-color:#ffb45e;background:rgba(64,40,14,.85);box-shadow:0 0 0 1px #ffb45e,0 4px 18px rgba(0,0,0,.5)}

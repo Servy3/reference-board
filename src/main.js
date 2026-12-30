@@ -2597,7 +2597,10 @@ function measureSkinnedBox(model) {
   model.traverse(o => {
     if (o.isSkinnedMesh && o.geometry?.attributes?.position) {
       const cnt = o.geometry.attributes.position.count;
-      for (let i = 0; i < cnt; i += 2) { o.getVertexPosition(i, _sv); box.expandByPoint(_sv); }
+      for (let i = 0; i < cnt; i += 2) {
+        o.getVertexPosition(i, _sv);
+        if (Number.isFinite(_sv.x) && Number.isFinite(_sv.y) && Number.isFinite(_sv.z)) box.expandByPoint(_sv); // guard: one bad vertex must not NaN-poison calibration (women_adventurer)
+      }
     }
   });
   return box;
@@ -2635,7 +2638,10 @@ const WEAPON_ATTACH = {
   sword_2handed: { rot: [-Math.PI / 2, 0, 0], pos: [0, 0, 0] },
   axe_2handed: { rot: [-Math.PI / 2, 0, 0], pos: [0, 0, 0] },
   shield_round: { rot: [0, 0, 0], pos: [0, -0.06, 0.02] },
+  bow: { rot: [-Math.PI / 2, 0, 0], pos: [0, 0, 0] },
 };
+// Off-hand grip points for IK two-handed weapon holds (position in the weapon mesh's local space)
+const WEAPON_GRIP2 = { sword_2handed: [0, -0.2, 0], axe_2handed: [0, -0.1, 0] }; // just below the top hand on the haft (within anatomical reach)
 function prepRigMaterials(model, cfg) {
   const mats = [];
   model.traverse(o => {
@@ -2656,11 +2662,145 @@ function prepRigMaterials(model, cfg) {
   });
   return mats;
 }
+
+// ── P10 FK retargeting: bake KayKit clips onto Quaternius modular skeletons ──
+// Method: world-space rotation retarget sampled at 30 Hz — for each mapped bone,
+// targetWorldQ = srcWorldQ * srcBindWorldQ⁻¹ * tgtBindWorldQ, decomposed top-down
+// into local quats; hips height follows the source hips delta scaled by the
+// bind-height ratio. Baked clips are ordinary AnimationClips on sanitized bone
+// names, so the existing mixer/blend/loco machinery consumes them unchanged.
+const RETARGET_MAP = {
+  hips: 'hips', spine: 'abdomen', chest: 'chest', head: 'head',
+  upperarml: 'upperarml', lowerarml: 'lowerarml', handl: 'handl',
+  upperarmr: 'upperarmr', lowerarmr: 'lowerarmr', handr: 'handr',
+  upperlegl: 'upperlegl', lowerlegl: 'lowerlegl', footl: 'footl',
+  upperlegr: 'upperlegr', lowerlegr: 'lowerlegr', footr: 'footr',
+};
+const RETARGET_CLIPS = ['Idle', 'Unarmed_Idle', 'Walking_A', 'Walking_B', 'Walking_C', 'Running_A', 'Running_B',
+  '1H_Melee_Attack_Chop', '2H_Melee_Attack_Chop', 'Spellcasting', 'Spellcast_Shoot', 'PickUp',
+  'Jump_Full_Short', 'Jump_Idle', 'Jump_Land', 'Dodge_Forward', 'Dodge_Backward', 'Hit_A', 'Death_A'];
+const _rtShort = n => n.includes('|') ? n.split('|').pop() : n;
+const _rtCache = new Map(); // target url -> Promise<AnimationClip[]>
+let _rtSrcPromise = null;
+function retargetSource() {
+  if (!_rtSrcPromise) _rtSrcPromise = loadGLB('/models/characters/rogue.glb').then(gltf => {
+    const model = SkeletonUtils.clone(gltf.scene);
+    model.updateWorldMatrix(true, true);
+    const bones = {}, bindQ = new Map(), bindPos = new Map();
+    model.traverse(o => {
+      if (o.isBone) {
+        bones[normBoneName(o)] = o;
+        bindQ.set(o, o.getWorldQuaternion(new THREE.Quaternion()));
+        bindPos.set(o, o.getWorldPosition(new THREE.Vector3()));
+      }
+    });
+    return { gltf, model, bones, bindQ, bindPos, mixer: new THREE.AnimationMixer(model) };
+  });
+  return _rtSrcPromise;
+}
+function sanitizeBoneNames(model) {
+  model.traverse(o => { if (o.isBone) o.name = o.name.replace(/[^a-zA-Z0-9_]/g, '_'); });
+}
+function boneDepthOf(o) { let d = 0; while (o.parent) { d++; o = o.parent; } return d; }
+async function bakeKayKitClips(tgtModel, cacheKey) {
+  if (cacheKey && _rtCache.has(cacheKey)) return _rtCache.get(cacheKey);
+  const promise = (async () => {
+    const src = await retargetSource();
+    tgtModel.updateWorldMatrix(true, true);
+    const tBones = {}, tBindQ = new Map();
+    tgtModel.traverse(o => {
+      if (o.isBone) {
+        tBones[normBoneName(o)] = o;
+        tBindQ.set(o, o.getWorldQuaternion(new THREE.Quaternion()));
+      }
+    });
+    const pairs = [];
+    for (const [sn, tn] of Object.entries(RETARGET_MAP)) {
+      const sb = src.bones[sn], tb = tBones[tn];
+      if (sb && tb) pairs.push({ s: sb, t: tb, sBindInv: src.bindQ.get(sb).clone().invert(), tBind: tBindQ.get(tb), depth: boneDepthOf(tb) });
+    }
+    pairs.sort((a, b) => a.depth - b.depth);
+    const sHips = src.bones.hips, tHips = tBones.hips;
+    const sHipsY0 = src.bindPos.get(sHips).y;
+    const tHipsLocal0 = tHips ? tHips.position.clone() : null;
+    const tHipsWorldY0 = tHips ? tHips.getWorldPosition(new THREE.Vector3()).y : 1;
+    const scaleY = tHipsWorldY0 / Math.max(0.05, sHipsY0);
+    const clips = [], FPS = 30;
+    const qS = new THREE.Quaternion(), qTmp = new THREE.Quaternion(), qPar = new THREE.Quaternion(), qLoc = new THREE.Quaternion();
+    const vHips = new THREE.Vector3();
+    for (const clipName of RETARGET_CLIPS) {
+      const clip = src.gltf.animations.find(a => _rtShort(a.name) === clipName);
+      if (!clip) continue;
+      const dur = clip.duration || 0.1;
+      const n = Math.max(2, Math.round(dur * FPS) + 1);
+      const times = new Float32Array(n);
+      const vals = new Map(pairs.map(p => [p.t, new Float32Array(n * 4)]));
+      const hipsVals = new Float32Array(n * 3);
+      const act = src.mixer.clipAction(clip);
+      src.mixer.stopAllAction();
+      act.reset(); act.setLoop(THREE.LoopRepeat, Infinity); act.enabled = true; act.setEffectiveWeight(1); act.play();
+      const newWorldQ = new Map();
+      for (let i = 0; i < n; i++) {
+        const t = dur * i / (n - 1);
+        times[i] = t;
+        src.mixer.setTime(t);
+        src.model.updateWorldMatrix(true, true);
+        newWorldQ.clear();
+        for (const p of pairs) {
+          p.s.getWorldQuaternion(qS);
+          qTmp.copy(qS).multiply(p.sBindInv).multiply(p.tBind);
+          const parent = p.t.parent;
+          if (parent && newWorldQ.has(parent)) qPar.copy(newWorldQ.get(parent));
+          else if (parent && tBindQ.has(parent)) qPar.copy(tBindQ.get(parent));
+          else qPar.identity();
+          qLoc.copy(qPar).invert().multiply(qTmp);
+          const arr = vals.get(p.t);
+          arr[i * 4] = qLoc.x; arr[i * 4 + 1] = qLoc.y; arr[i * 4 + 2] = qLoc.z; arr[i * 4 + 3] = qLoc.w;
+          newWorldQ.set(p.t, qTmp.clone());
+        }
+        if (tHips) {
+          sHips.getWorldPosition(vHips);
+          hipsVals[i * 3] = tHipsLocal0.x;
+          hipsVals[i * 3 + 1] = tHipsLocal0.y + (vHips.y - sHipsY0) * scaleY;
+          hipsVals[i * 3 + 2] = tHipsLocal0.z;
+        }
+      }
+      const tracks = [];
+      for (const p of pairs) tracks.push(new THREE.QuaternionKeyframeTrack(p.t.name + '.quaternion', times, vals.get(p.t)));
+      if (tHips) tracks.push(new THREE.VectorKeyframeTrack(tHips.name + '.position', times, hipsVals));
+      clips.push(new THREE.AnimationClip(clipName, dur, tracks));
+    }
+    src.mixer.stopAllAction();
+    return clips;
+  })();
+  if (cacheKey) _rtCache.set(cacheKey, promise);
+  return promise;
+}
+// Small procedural hand props for NPC/class identity (attached like weapons).
+function buildProp(name) {
+  const g = new THREE.Group();
+  g.rotation.x = -Math.PI / 2;
+  if (name === 'orb') {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.085, 14, 10),
+      new THREE.MeshStandardMaterial({ color: 0x7a4ae8, emissive: 0x9a5aff, emissiveIntensity: 2.2, roughness: 0.25 }));
+    m.position.set(0, 0.16, 0); m.castShadow = true; g.add(m);
+  } else if (name === 'hammer') {
+    cyl(0.022, 0.03, 0.48, stdWood(0x74563a), 0, 0.24, 0, g, 7);
+    box(0.17, 0.1, 0.1, mat(0x4a4d55, 0.45, 0.85), 0, 0.5, 0, g);
+  } else if (name === 'book') {
+    box(0.17, 0.24, 0.05, mat(0x5a3a28, 0.8), 0, 0.14, 0, g);
+    box(0.15, 0.22, 0.055, mat(0xd8cdb2, 0.9), 0.008, 0.14, 0, g);
+  } else if (name === 'pitchfork') {
+    cyl(0.018, 0.024, 1.5, stdWood(0x8a6a44), 0, 0.75, 0, g, 7);
+    for (const px of [-0.07, 0, 0.07]) cyl(0.006, 0.01, 0.3, mat(0x8a8d94, 0.4, 0.8), px, 1.62, 0, g, 5);
+  }
+  return g;
+}
 function attachRig(e, cfg) {
   if (e.rig || e.rigPending) return;
   e.rigPending = true;
   const tok = (e.rigToken = (e.rigToken || 0) + 1);
-  loadGLB(cfg.url).then(gltf => {
+  loadGLB(cfg.url).then(async gltf => {
     e.rigPending = false;
     if (!gltf || !e.group.parent || e.rigToken !== tok) return;
     const model = SkeletonUtils.clone(gltf.scene);
@@ -2682,7 +2822,15 @@ function attachRig(e, cfg) {
       const sz = box.getSize(new THREE.Vector3());
       window.__rigNative = window.__rigNative || {};
       window.__rigNative[cfg.url] = [sz.x, sz.y, sz.z].map(v => Math.round(v * 100) / 100);
-      const native = cfg.fit === 'length' ? Math.max(sz.x, sz.z) : sz.y;
+      let native = cfg.fit === 'length' ? Math.max(sz.x, sz.z) : sz.y;
+      if (!Number.isFinite(native) || native < 0.05) { // fallback: head-bone to foot-bone span (bind pose)
+        model.updateWorldMatrix(true, true);
+        const hb = findBone(model, 'head'), fb = findBone(model, 'footl') || findBone(model, 'footr');
+        const p1 = hb ? hb.getWorldPosition(new THREE.Vector3()) : null;
+        const p2 = fb ? fb.getWorldPosition(new THREE.Vector3()) : null;
+        native = (p1 && p2) ? Math.abs(p1.y - p2.y) * 1.22 : 1.7;
+        console.warn('[rig] skinned measure invalid for', cfg.url, '— bone-span fallback native=', native);
+      }
       k = cfg.height / Math.max(0.05, native);
       rigScaleCache.set(cfg.url, k);
       probeMixer.stopAllAction();
@@ -2706,14 +2854,20 @@ function attachRig(e, cfg) {
     if (e.flame) e.flame.position.y = cfg.height * 0.62;
     const mixer = new THREE.AnimationMixer(model);
     const actions = {};
-    for (const clip of gltf.animations) {
+    let clipList = gltf.animations;
+    if (cfg.retarget === 'kaykit') {
+      sanitizeBoneNames(model);
+      try { clipList = await bakeKayKitClips(model, cfg.url); } catch (err) { console.warn('[retarget] bake failed:', err); clipList = []; }
+      if (!e.group.parent || e.rigToken !== tok) return;
+    }
+    for (const clip of clipList) {
       const short = clip.name.includes('|') ? clip.name.split('|').pop() : clip.name;
       actions[short] = mixer.clipAction(clip);
       actions[short].setEffectiveWeight(0);
     }
     const headBone = findBoneDeep(model, o => o.isBone && normBoneName(o) === 'head');
-    const handR = findBoneDeep(model, o => o.isBone && ['handslotr', 'handr'].includes(normBoneName(o)));
-    const handL = findBoneDeep(model, o => o.isBone && ['handslotl', 'handl'].includes(normBoneName(o)));
+    const handR = findBoneDeep(model, o => o.isBone && ['handslotr', 'handr', 'palmr'].includes(normBoneName(o))); // palmr: Quaternius KnightCharacter hands
+    const handL = findBoneDeep(model, o => o.isBone && ['handslotl', 'handl', 'palml'].includes(normBoneName(o)));
     const headMeshes = [];
     model.traverse(o => { if (o.isMesh && /head|hair|hood/i.test(o.name)) headMeshes.push(o); });
     e.rig = { model, wrap, mixer, actions, mats, headBone, handR, handL, headMeshes, cfg, loco: '', once: null, lastHp: 1, airT: 0, wasGrounded: true, k, fwd };
@@ -2721,21 +2875,37 @@ function attachRig(e, cfg) {
     // weapons onto hand bones
     const attachWeapon = (bone, wname, side) => {
       if (!bone || !wname) return;
+      // compensate inherited bone world scale so weapons/props render at authored metres
+      // (Quaternius modular/KnightCharacter rigs carry a x100 armature node — GLB weapons would be 100x otherwise)
+      const compensateScale = obj => {
+        bone.updateWorldMatrix(true, false);
+        const bs = bone.getWorldScale(new THREE.Vector3()).x || 1;
+        obj.scale.setScalar(((cfg.weaponScale || 1) * (e.rig.k || 1)) / bs);
+      };
+      if (['orb', 'hammer', 'book', 'pitchfork'].includes(wname)) {
+        const prop = buildProp(wname);
+        if (prop) { bone.add(prop); compensateScale(prop); e.rig['weapon' + side] = prop; }
+        return;
+      }
       loadGLB('/models/weapons/' + wname + '.glb').then(wg => {
         if (!wg || !e.rig) return;
         const wm = SkeletonUtils.clone(wg.scene);
         const att = WEAPON_ATTACH[wname] || WEAPON_ATTACH.sword_1handed;
-        if (cfg.weaponScale) wm.scale.setScalar(cfg.weaponScale);
         wm.position.set(...(att.pos || [0, 0, 0]));
         wm.rotation.set(...(att.rot || [0, 0, 0]));
         if (side === 'L') wm.rotation.y += Math.PI;
         wm.traverse(o => { if (o.isMesh) { o.castShadow = true; } });
+        wm.userData.baseQ = wm.quaternion.clone(); // authored carry orientation (cast tilt slerps from here)
         bone.add(wm);
+        compensateScale(wm);
         e.rig['weapon' + side] = wm;
       });
     };
     attachWeapon(handR, cfg.weaponR, 'R');
     attachWeapon(handL, cfg.weaponL, 'L');
+    if (cfg.propR) attachWeapon(handR, cfg.propR, 'R');
+    if (cfg.propL) attachWeapon(handL, cfg.propL, 'L');
+    cacheIkBones(e.rig);
     if (cfg.dress) dressMonsterRig(e);
   });
 }
@@ -2956,7 +3126,15 @@ const RIG_CFG = {
   mage: { url: '/models/characters/mage.glb', height: 1.64, weaponR: 'staff', atkClip: '2H_Melee_Attack_Chop' },
   knight: { url: '/models/characters/knight.glb', height: 1.68, weaponR: 'sword_1handed', weaponL: 'shield_round', atkClip: '1H_Melee_Attack_Chop' },
   rogue: { url: '/models/characters/rogue.glb', height: 1.62, weaponR: 'sword_1handed', atkClip: '1H_Melee_Attack_Chop' },
-  barbarian: { url: '/models/characters/barbarian.glb', height: 1.71, weaponR: 'axe_2handed', atkClip: '2H_Melee_Attack_Chop' },
+  berserker: { url: '/models/characters/barbarian.glb', height: 1.71, weaponR: 'axe_2handed', atkClip: '2H_Melee_Attack_Chop', twoHandedGrip: true },
+  warrior: { url: '/models/characters/warrior.glb', height: 1.82, weaponR: 'sword_2handed', weaponL: 'shield_round', atkClip: 'swordAttackJump', castClip: 'Idle_swordRight', deathClip: 'Death', jumpClip: 'Jump', twoHandedGrip: true, locoTable: [['Idle', 0.55, 1], ['Walking', 0.55, 3.0], ['Run', 3.0, 1e9]] },
+  archer: { url: '/models/characters/modular_women_adventurer.glb', height: 1.66, retarget: 'kaykit', weaponR: 'bow', atkClip: 'Spellcast_Shoot', tint: 0xb9c9a8 },
+  paladin: { url: '/models/characters/modular_women_medieval.glb', height: 1.68, retarget: 'kaykit', weaponR: 'sword_1handed', weaponL: 'shield_round', atkClip: '1H_Melee_Attack_Chop', castClip: 'Spellcasting', tint: 0xf2ddae },
+  necromancer: { url: '/models/characters/modular_women_witch.glb', height: 1.7, retarget: 'kaykit', weaponR: 'staff', atkClip: 'Spellcast_Shoot', castClip: 'Spellcasting', tint: 0x9a86c8, emissive: 0x2a1544, emissiveI: 0.45 },
+  druid: { url: '/models/characters/modular_men_adventurer.glb', height: 1.78, retarget: 'kaykit', weaponR: 'staff', atkClip: 'Spellcast_Shoot', castClip: 'Spellcasting', tint: 0xa8c686 },
+  assassin: { url: '/models/characters/rogue_hooded.glb', height: 1.66, weaponR: 'sword_1handed', weaponL: 'sword_1handed', atkClip: '1H_Melee_Attack_Chop' },
+  ranger: { url: '/models/characters/modular_men_casual2.glb', height: 1.8, retarget: 'kaykit', weaponR: 'bow', weaponL: 'sword_1handed', atkClip: 'Spellcast_Shoot', tint: 0xc2a878 },
+  spellblade: { url: '/models/characters/modular_women_soldier.glb', height: 1.68, retarget: 'kaykit', weaponR: 'sword_1handed', propL: 'orb', atkClip: '1H_Melee_Attack_Chop', castClip: 'Spellcast_Shoot', tint: 0xa8bce8 },
   skeleton_warrior: { url: '/models/characters/skeleton_warrior.glb', height: 1.98, weaponR: 'sword_2handed', weaponScale: 1.3, weaponL: 'shield_round', atkClip: '1H_Melee_Attack_Chop', deathClip: 'Death_A', castClip: '1H_Melee_Attack_Chop', dress: 'corruptKnight', locoTable: [['Idle', 0.5, 1], ['Walking_A', 0.5, 3.4], ['Running_A', 3.4, 1e9]] },
   skeleton_mage: { url: '/models/characters/skeleton_mage.glb', height: 1.84, atkClip: 'Spellcast_Shoot', deathClip: 'Death_A', tint: 0xaebfd4, emissive: 0x16283d, emissiveI: 0.5, dress: 'wraith', hover: 0.5, locoTable: [['Idle_Combat', 0.5, 1], ['Walking_A', 0.5, 3.4], ['Running_A', 3.4, 1e9]] },
   triceratops: { url: '/models/creatures/Triceratops.glb', height: 7.2, fit: 'length', tint: 0x9a8a72, atkClip: 'Triceratops_Attack', deathClip: 'Triceratops_Death', dress: 'thornback', locoTable: [['Triceratops_Idle', 0.5, 1], ['Triceratops_Walk', 0.5, 3.4], ['Triceratops_Run', 3.4, 1e9]] },
@@ -3041,6 +3219,88 @@ function rigApplyFlash(e) {
   }
 }
 const _headQ = new THREE.Quaternion(), _headE = new THREE.Euler();
+
+// ── P10 ambient NPCs: role-dressed modular townsfolk (visual layer, client-side) ──
+const NPC_RIGS = {
+  merchant:   { url: '/models/characters/modular_men_casual2.glb', retarget: 'kaykit', height: 1.74, tint: 0xb59a6a },
+  blacksmith: { url: '/models/characters/modular_men_worker.glb', retarget: 'kaykit', height: 1.8, propR: 'hammer', tint: 0x9a8266 },
+  innkeeper:  { url: '/models/characters/modular_women_worker.glb', retarget: 'kaykit', height: 1.66, tint: 0xc8a0a8 },
+  priest:     { url: '/models/characters/modular_women_medieval.glb', retarget: 'kaykit', height: 1.68, weaponR: 'staff', tint: 0xe2dcc8 },
+  scholar:    { url: '/models/characters/modular_men_casual.glb', retarget: 'kaykit', height: 1.76, propL: 'book', tint: 0xa8b0c0 },
+  farmer:     { url: '/models/characters/modular_men_farmer.glb', retarget: 'kaykit', height: 1.78, propR: 'pitchfork', tint: 0xb59a72 },
+  villager:   { url: '/models/characters/modular_women_casual.glb', retarget: 'kaykit', height: 1.64, tint: 0xb8a8b0 },
+  noble:      { url: '/models/characters/modular_women_formal.glb', retarget: 'kaykit', height: 1.68, tint: 0xe8d8f0 },
+  king:       { url: '/models/characters/modular_men_king.glb', retarget: 'kaykit', height: 1.82, tint: 0xf2d488, emissive: 0x332200, emissiveI: 0.35 },
+  hunter:     { url: '/models/characters/modular_men_adventurer.glb', retarget: 'kaykit', height: 1.78, weaponR: 'bow', tint: 0x9a8a6a },
+  bandit:     { url: '/models/characters/modular_men_punk.glb', retarget: 'kaykit', height: 1.76, weaponR: 'sword_1handed', tint: 0x8a8a8a },
+  royalguard: { url: '/models/characters/knight.glb', height: 1.72, weaponR: 'sword_2handed', weaponL: 'shield_round', tint: 0xe8c878, twoHandedGrip: true },
+  elder:      { url: '/models/characters/modular_men_casual2.glb', retarget: 'kaykit', height: 1.72, weaponR: 'staff', tint: 0x9a958c },
+};
+// [rigRole, x, z, yaw, mode] — mode: 'idle' | 'wander:<radius>'
+const NPC_DEFS = [
+  ['merchant', 78, -10, 3.1, 'idle'],
+  ['blacksmith', 57, -49.5, -2.8, 'idle'],
+  ['innkeeper', 65, -17.5, 0.4, 'idle'],
+  ['priest', 86, -36, 2.8, 'idle'],
+  ['scholar', 74, -26, 0, 'wander:5'],
+  ['noble', 93, -29, -0.8, 'idle'],
+  ['king', 80, -44, 3.0, 'idle'],
+  ['noble', 76, -42, 3.3, 'idle'],
+  ['royalguard', 80.2, -10.5, 0, 'idle'],
+  ['royalguard', 89.8, -10.5, 0, 'idle'],
+  ['villager', -50, -58, 0, 'wander:7'],
+  ['farmer', -42, -63, 0, 'wander:6'],
+  ['farmer', 7, 77, 0, 'wander:5'],
+  ['elder', -3, 79, 2.6, 'idle'],
+  ['hunter', -118, 15, -1.2, 'idle'],
+  ['bandit', -158, -50, 0.8, 'idle'],
+  ['bandit', -164, -46, 2.2, 'idle'],
+  ['villager', 76, -18, 0, 'wander:5'],
+];
+const ambientNPCs = [];
+for (const [role, x, z, yaw, mode] of NPC_DEFS) {
+  const g = new THREE.Group();
+  g.position.set(x, heightAt(x, z), z);
+  g.rotation.y = yaw;
+  scene.add(g);
+  const e = { group: g, kind: 'npc', npcRole: role, netState: 'idle', speedNow: 0, grounded: true, ty: g.position.y, yawNow: yaw, mode, homeX: x, homeZ: z, idleT: rand() * 3, tx2: x, tz2: z };
+  ambientNPCs.push(e);
+  attachRig(e, NPC_RIGS[role]);
+}
+function updateAmbientNPCs(dt, t) {
+  for (const e of ambientNPCs) {
+    let sp = 0;
+    if (e.mode.startsWith('wander')) {
+      const rad = parseFloat(e.mode.slice(7)) || 5;
+      const dx = e.tx2 - e.group.position.x, dz = e.tz2 - e.group.position.z;
+      if (Math.hypot(dx, dz) > 0.6) {
+        let rel = Math.atan2(dx, dz) - e.yawNow;
+        while (rel > Math.PI) rel -= Math.PI * 2; while (rel < -Math.PI) rel += Math.PI * 2;
+        e.yawNow += rel * Math.min(1, dt * 5);
+        sp = 1.15;
+        e.group.position.x += Math.sin(e.yawNow) * sp * dt;
+        e.group.position.z += Math.cos(e.yawNow) * sp * dt;
+        e.netState = 'walk';
+        e.idleT = 0;
+      } else {
+        e.idleT += dt;
+        e.netState = 'idle';
+        if (e.idleT > 2 + rand() * 3) {
+          const a = rand() * 6.283, rr = rand() * rad;
+          e.tx2 = e.homeX + Math.cos(a) * rr;
+          e.tz2 = e.homeZ + Math.sin(a) * rr;
+          e.idleT = 0;
+        }
+      }
+    }
+    e.speedNow = sp;
+    e.group.rotation.y = e.yawNow;
+    e.group.position.y = heightAt(e.group.position.x, e.group.position.z);
+    e.ty = e.group.position.y;
+    if (e.rig) animateRigHumanoid(e, dt, t);
+  }
+}
+
 function animateRigHumanoid(e, dt, t) {
   const rig = e.rig, cfg = rig.cfg;
   const st = e.netState || 'idle';
@@ -3051,7 +3311,7 @@ function animateRigHumanoid(e, dt, t) {
   let active = rigUpdateOnce(e, dt);
   const isDown = e.downed || e.dead;
   if (isDown) {
-    if (rig.loco !== '__dead') { rigPlayOnce(e, 'Death_A', 0.12, true); rig.loco = '__dead'; active = true; }
+    if (rig.loco !== '__dead') { rigPlayOnce(e, cfg.deathClip || 'Death_A', 0.12, true); rig.loco = '__dead'; active = true; }
   } else if (rig.hold) {
     rig.hold = false;
     if (rig.once && rig.actions[rig.once]) rig.actions[rig.once].fadeOut(0.15);
@@ -3065,12 +3325,18 @@ function animateRigHumanoid(e, dt, t) {
     if (e.swimming || e.swimBlend > 0.4) {
       rigSetLoco(e, rig.actions.Walking_A ? 'Walking_A' : 'Idle', 0.75, dt);
     } else if (!e.grounded && (e.vyNow || 0) !== 0 && (e.group.position.y > (e.ty || 0) + 0.25)) {
-      rigSetLoco(e, rig.actions.Jump_Full_Short ? 'Jump_Full_Short' : 'Jump_Idle', 1, dt);
+      rigSetLoco(e, cfg.jumpClip || (rig.actions.Jump_Full_Short ? 'Jump_Full_Short' : 'Jump_Idle'), 1, dt);
     } else {
       const sp = e.speedNow || 0;
-      const clip = sp < 0.5 ? 'Idle' : sp < 2.4 ? 'Walking_A' : sp < 7.0 ? 'Running_A' : 'Running_B';
-      const rate = sp < 0.5 ? 1 : sp < 2.4 ? clamp(sp / 1.5, 0.65, 1.35) : sp < 7.0 ? clamp(sp / 4.4, 0.7, 1.5) : clamp(sp / 5.9, 0.8, 1.45);
-      rigSetLoco(e, rig.actions[clip] ? clip : 'Idle', rate, dt);
+      if (cfg.locoTable) {
+        let clip = cfg.locoTable[0][0], rate = 1;
+        for (const [c, lo, hi] of cfg.locoTable) { if (sp >= lo && sp < hi) { clip = c; rate = lo > 0.4 ? clamp(sp / (lo * 1.7), 0.7, 1.45) : 1; break; } }
+        rigSetLoco(e, rig.actions[clip] ? clip : 'Idle', rate, dt);
+      } else {
+        const clip = sp < 0.5 ? 'Idle' : sp < 2.4 ? 'Walking_A' : sp < 7.0 ? 'Running_A' : 'Running_B';
+        const rate = sp < 0.5 ? 1 : sp < 2.4 ? clamp(sp / 1.5, 0.65, 1.35) : sp < 7.0 ? clamp(sp / 4.4, 0.7, 1.5) : clamp(sp / 5.9, 0.8, 1.45);
+        rigSetLoco(e, rig.actions[clip] ? clip : 'Idle', rate, dt);
+      }
     }
   }
   // landing reaction: touchdown after >0.3s airborne plays Jump_Land
@@ -3104,9 +3370,275 @@ function animateRigHumanoid(e, dt, t) {
     _headQ.setFromEuler(_headE);
     rig.headBone.quaternion.multiply(_headQ);
   }
+  applyLimbIK(e, dt, t);
   rigApplyFlash(e);
   e.lastState = st;
 }
+
+// ── P10 limb IK: analytic two-bone solver over the FK pose ──────────────────
+// Runs AFTER the mixer+head-look each frame (IK/FK blending: solved local quats
+// are slerped in from the FK locals with a damped per-limb weight, so authored
+// animation always wins at weight 0 and joints never snap).
+// Feet: target = terrain height under the FK foot XZ (+ bind ankle offset),
+// swing-modulated so airborne swing phases are left alone; foot pitch/roll
+// aligns to the terrain normal (slope adaptation).
+// Hands: two-handed grip (off-hand to weapon grip2 point), shield guard anchor,
+// off-hand staff steady during casts, and gather reach (nearest node / dungeon
+// gate winch). All targets are external world points — real solves, not parenting.
+const _ikH = new THREE.Vector3(), _ikK = new THREE.Vector3(), _ikE = new THREE.Vector3();
+const _ikDir = new THREE.Vector3(), _ikDirCur = new THREE.Vector3(), _ikDirDes = new THREE.Vector3();
+const _ikPole = new THREE.Vector3(), _ikKnee = new THREE.Vector3(), _ikT = new THREE.Vector3();
+const _ikN = new THREE.Vector3(), _ikUp = new THREE.Vector3();
+const _ikFwd = new THREE.Vector3(), _ikRight = new THREE.Vector3(), _ikHipsW = new THREE.Vector3(), _ikChestW = new THREE.Vector3();
+const _ikTorso = new THREE.Vector3(), _ikAxis = new THREE.Vector3();
+const _ikX = new THREE.Vector3(1, 0, 0);
+const _ikQd = new THREE.Quaternion(), _ikQw = new THREE.Quaternion(), _ikQp = new THREE.Quaternion(), _ikQl = new THREE.Quaternion();
+function cacheIkBones(rig) {
+  const F = n => findBone(rig.model, n);
+  // chest fallback chain: KayKit 'chest', Quaternius 'Torso' (KnightCharacter has no Chest bone)
+  const ik = { leg: {}, arm: {}, wLeg: 0, wHandL: 0, wHandR: 0, hips: F('hips'), chest: F('chest') || F('torso') || F('spine') || F('hips') };
+  const lp = new THREE.Vector3();
+  let any = false;
+  for (const s of ['l', 'r']) {
+    const up = F('upperleg' + s), lo = F('lowerleg' + s), ft = F('foot' + s);
+    if (up && lo && ft) {
+      const a = up.getWorldPosition(new THREE.Vector3()), b = lo.getWorldPosition(new THREE.Vector3()), c = ft.getWorldPosition(new THREE.Vector3());
+      rig.model.worldToLocal(lp.copy(c));
+      ik.leg[s] = { root: up, mid: lo, end: ft, l1: a.distanceTo(b), l2: b.distanceTo(c), off: Math.max(0.02, lp.y * rig.k) };
+      any = true;
+    }
+    const ua = F('upperarm' + s), la = F('lowerarm' + s), hd = F('hand' + s) || F('palm' + s);
+    if (ua && la && hd) {
+      const a = ua.getWorldPosition(new THREE.Vector3()), b = la.getWorldPosition(new THREE.Vector3()), c = hd.getWorldPosition(new THREE.Vector3());
+      ik.arm[s] = { root: ua, mid: la, end: hd, l1: a.distanceTo(b), l2: b.distanceTo(c), bindPos: ua.position.clone(), scap: 0 };
+      any = true;
+    }
+  }
+  rig.ik = any ? ik : null;
+}
+function _ikAimChain(chain, target, pole, w) {
+  if (w <= 0.001) return;
+  const { root, mid } = chain;
+  const l1 = chain.l1, l2 = chain.l2;
+  root.getWorldPosition(_ikH); mid.getWorldPosition(_ikK);
+  _ikDir.subVectors(target, _ikH);
+  let D = _ikDir.length();
+  const maxD = (l1 + l2) * 0.999;
+  if (D > maxD) { _ikDir.multiplyScalar(maxD / D); D = maxD; }
+  if (D < 1e-5) return;
+  _ikDir.divideScalar(D);
+  const a = (l1 * l1 - l2 * l2 + D * D) / (2 * D);
+  const h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
+  _ikPole.subVectors(pole, _ikH);
+  _ikPole.addScaledVector(_ikDir, -_ikPole.dot(_ikDir));
+  if (_ikPole.lengthSq() < 1e-8) _ikPole.set(0, 0, 1); else _ikPole.normalize();
+  _ikKnee.copy(_ikH).addScaledVector(_ikDir, a).addScaledVector(_ikPole, h);
+  _ikDirCur.subVectors(_ikK, _ikH).normalize();
+  _ikDirDes.subVectors(_ikKnee, _ikH).normalize();
+  _ikQd.setFromUnitVectors(_ikDirCur, _ikDirDes);
+  root.getWorldQuaternion(_ikQw).premultiply(_ikQd);
+  root.parent.getWorldQuaternion(_ikQp);
+  _ikQl.copy(_ikQp).invert().multiply(_ikQw);
+  root.quaternion.slerp(_ikQl, w);
+  root.updateWorldMatrix(true, true);
+  mid.getWorldPosition(_ikK); chain.end.getWorldPosition(_ikE);
+  _ikDirCur.subVectors(_ikE, _ikK).normalize();
+  _ikDirDes.subVectors(target, _ikK);
+  if (_ikDirDes.lengthSq() < 1e-10) return;
+  _ikDirDes.normalize();
+  _ikQd.setFromUnitVectors(_ikDirCur, _ikDirDes);
+  mid.getWorldQuaternion(_ikQw).premultiply(_ikQd);
+  mid.parent.getWorldQuaternion(_ikQp);
+  _ikQl.copy(_ikQp).invert().multiply(_ikQw);
+  mid.quaternion.slerp(_ikQl, w);
+}
+function _ikAlignFoot(chain, x, z, w) {
+  const foot = chain.end, e = 0.55;
+  _ikN.set(-(heightAt(x + e, z) - heightAt(x - e, z)) / (2 * e), 1, -(heightAt(x, z + e) - heightAt(x, z - e)) / (2 * e)).normalize();
+  foot.updateWorldMatrix(true, false);
+  const m = foot.matrixWorld;
+  _ikUp.set(m.elements[4], m.elements[5], m.elements[6]).normalize();
+  _ikQd.setFromUnitVectors(_ikUp, _ikN);
+  const ang = 2 * Math.acos(Math.max(-1, Math.min(1, _ikQd.w)));
+  const f = w * 0.7 * Math.min(1, 0.7 / Math.max(ang, 0.001));
+  if (f < 0.01) return;
+  foot.getWorldQuaternion(_ikQw).premultiply(_ikQd);
+  foot.parent.getWorldQuaternion(_ikQp);
+  _ikQl.copy(_ikQp).invert().multiply(_ikQw);
+  foot.quaternion.slerp(_ikQl, f);
+}
+// Torso lean: rotates hips (60%) + chest (55%) toward an out-of-reach hand target so
+// pickup/gate reaches stay natural instead of arm-only hyperextension. Runs on the
+// post-mixer FK pose each frame (no drift); leg IK replants the feet afterwards.
+function _ikLean(ik, target, w, cap = 0.62, deficit = 0) {
+  if (!ik.hips || w <= 0.02) return 0;
+  ik.hips.getWorldPosition(_ikHipsW); ik.chest.getWorldPosition(_ikChestW);
+  _ikTorso.subVectors(_ikChestW, _ikHipsW);
+  if (_ikTorso.lengthSq() < 1e-8) return 0;
+  _ikTorso.normalize();
+  _ikDir.subVectors(target, _ikHipsW).normalize();
+  const ang = Math.acos(Math.max(-1, Math.min(1, _ikTorso.dot(_ikDir))));
+  // deficit-aware: even when the FK torso already points at the target (ang~0 in lunges/bends),
+  // extra pitch along the same axis still travels the shoulder closer (arc chord)
+  const bend = Math.min(ang * 0.9 + Math.max(0, deficit) * 1.1, cap) * w;
+  if (bend < 0.004) return bend;
+  _ikAxis.crossVectors(_ikTorso, _ikDir);
+  if (_ikAxis.lengthSq() < 0.004) { // torso already points at target (lunge/bend poses): pitch about the lateral axis instead
+    ik.hips.getWorldQuaternion(_ikQw);
+    _ikFwd.set(0, 0, 1).applyQuaternion(_ikQw); _ikFwd.y = 0;
+    if (_ikFwd.lengthSq() > 1e-6) { _ikFwd.normalize(); _ikAxis.crossVectors(_ikTorso, _ikFwd); }
+  }
+  if (_ikAxis.lengthSq() < 1e-10) return bend;
+  _ikAxis.normalize();
+  _ikQd.setFromAxisAngle(_ikAxis, bend * 0.6);
+  ik.hips.getWorldQuaternion(_ikQw).premultiply(_ikQd);
+  ik.hips.parent.getWorldQuaternion(_ikQp);
+  _ikQl.copy(_ikQp).invert().multiply(_ikQw);
+  ik.hips.quaternion.copy(_ikQl);
+  ik.hips.updateWorldMatrix(true, true);
+  if (ik.chest && ik.chest !== ik.hips) {
+    _ikQd.setFromAxisAngle(_ikAxis, bend * 0.55);
+    ik.chest.getWorldQuaternion(_ikQw).premultiply(_ikQd);
+    ik.chest.parent.getWorldQuaternion(_ikQp);
+    _ikQl.copy(_ikQp).invert().multiply(_ikQw);
+    ik.chest.quaternion.copy(_ikQl);
+  }
+  return bend;
+}
+function applyLimbIK(e, dt, t) {
+  if (globalThis.__ikOff) return; // debug/perf A-B switch (harness probes)
+  const rig = e.rig, cfg = rig.cfg, ik = rig.ik;
+  if (!ik) return;
+  rig.debug = rig.debug || {};
+  const st = e.netState || 'idle';
+  const dead = e.downed || e.dead;
+  const wLegT = (!dead && e.grounded !== false && !e.swimming && (e.swimBlend || 0) < 0.4) ? 1 : 0;
+  ik.wLeg = dampF(ik.wLeg || 0, wLegT, 12, dt);
+  // staff carry->cast tilt: angle the shaft across the body while casting so the off-hand can steady it
+  // (measured: -1.05 rad about weapon X brings the shaft within arm reach of the casting hand)
+  if (rig.weaponR && (cfg.weaponR === 'staff' || cfg.weaponR === 'wand') && rig.weaponR.userData.baseQ) {
+    _ikQp.copy(rig.weaponR.userData.baseQ);
+    if (st === 'cast') _ikQp.multiply(_ikQd.setFromAxisAngle(_ikX, -0.95));
+    rig.weaponR.quaternion.slerp(_ikQp, Math.min(1, dt * 8));
+  }
+  // ── hand target selection ──
+  let tL = null, wLdes = 0, tR = null, wRdes = 0, leanCapL = 0, leanCapR = 0.85; // lean only toward world targets (gather); body-relative targets are torso-invariant
+  if (!dead && cfg.twoHandedGrip && rig.weaponR && WEAPON_GRIP2[cfg.weaponR]) {
+    _ikT.set(...WEAPON_GRIP2[cfg.weaponR]);
+    rig.weaponR.localToWorld(_ikT);
+    tL = _ikT.clone(); wLdes = (st === 'attack') ? 0.6 : 0.85; // two-handed hold maintained through the swing
+    rig.debug.grip2 = tL;
+  }
+  // facing (skeleton-derived; used by poles/anchors below)
+  if (ik.hips) ik.hips.getWorldPosition(_ikHipsW);
+  else _ikHipsW.copy(e.group.position);
+  _ikFwd.set(0, 0, 1).applyQuaternion(e.group.quaternion); _ikFwd.y = 0;
+  if (_ikFwd.lengthSq() < 1e-6) _ikFwd.set(0, 0, 1); else _ikFwd.normalize();
+  _ikRight.set(_ikFwd.z, 0, -_ikFwd.x); // anatomical left when facing +Z local (poles/anchors only; symmetric use)
+  if (ik.chest) ik.chest.getWorldPosition(_ikChestW); else _ikChestW.copy(_ikHipsW);
+  if (!tL && cfg.weaponL === 'shield_round' && ik.arm.l && (st === 'idle' || st === 'walk' || st === 'run')) {
+    const hs = (cfg.height || 1.7) / 1.7;
+    ik.arm.l.root.getWorldPosition(_ikT);
+    _ikUp.subVectors(_ikT, _ikChestW); _ikUp.y = 0;
+    if (_ikUp.lengthSq() > 1e-6) _ikUp.normalize(); else _ikUp.copy(_ikRight).multiplyScalar(-1);
+    tL = _ikChestW.clone().addScaledVector(_ikFwd, 0.36 * hs).addScaledVector(_ikUp, 0.3 * hs);
+    tL.y = _ikChestW.y - 0.06 * hs;
+    wLdes = 0.55;
+    rig.debug.shieldGuard = tL;
+  }
+  if (!tL && (cfg.weaponR === 'staff' || cfg.weaponR === 'wand') && st === 'cast' && rig.weaponR) {
+    _ikT.set(0, 0.3, 0); // shaft point a hand's breadth above the grip (where the tilted shaft crosses the casting hand)
+    rig.weaponR.localToWorld(_ikT);
+    tL = _ikT.clone(); wLdes = 0.8;
+    rig.debug.staffShaft = tL;
+  }
+  if (!dead && st === 'gather' && ik.arm.r) {
+    let best = null, bd = 3.4;
+    if (latest && latest.nodes) for (const nd of latest.nodes) {
+      if (!nd.available) continue;
+      const d = Math.hypot(nd.x - e.group.position.x, nd.z - e.group.position.z);
+      if (d < bd) { bd = d; best = nd; }
+    }
+    let gateV = null, gd = 3.4;
+    for (const dg of DUNGEONS) {
+      const gt = dg.gate, gx = gt.x + gt.w / 2 + 0.9, gz = gt.z;
+      const d = Math.hypot(gx - e.group.position.x, gz - e.group.position.z);
+      if (d < gd) { gd = d; gateV = [gx, heightAt(gx, gz) + 0.85, gz]; } // winch crank at waist height (reachable while bent at the gate base)
+    }
+    if (gateV && gd < bd) tR = new THREE.Vector3(...gateV);
+    else if (best) tR = new THREE.Vector3(best.x, heightAt(best.x, best.z) + 0.35, best.z);
+    else { tR = e.group.position.clone().addScaledVector(_ikFwd, 0.72); tR.y = heightAt(tR.x, tR.z) + 0.18; }
+    wRdes = 0.9;
+    rig.debug.handR = tR;
+  }
+  if (!tL) rig.debug.handL = null;
+  ik.wHandL = dampF(ik.wHandL || 0, dead ? 0 : wLdes, 10, dt);
+  ik.wHandR = dampF(ik.wHandR || 0, dead ? 0 : wRdes, 10, dt);
+  if (ik.wLeg < 0.02 && ik.wHandL < 0.02 && ik.wHandR < 0.02) return;
+  rig.model.updateWorldMatrix(true, true);
+  if (ik.hips) ik.hips.getWorldPosition(_ikHipsW);
+  if (ik.chest) ik.chest.getWorldPosition(_ikChestW);
+  // ── torso lean toward hand targets beyond arm reach (pickup / gate) ──
+  let lean = 0;
+  for (const [side, target, wgt, cap] of [['l', tL, ik.wHandL, leanCapL], ['r', tR, ik.wHandR, leanCapR]]) {
+    const arm = ik.arm[side];
+    if (!arm || !target || wgt < 0.02) continue;
+    arm.root.getWorldPosition(_ikT);
+    const shDist = _ikT.distanceTo(target), reach95 = (arm.l1 + arm.l2) * 0.95;
+    if (shDist > reach95) {
+      lean = Math.max(lean, _ikLean(ik, target, wgt, cap, shDist - reach95));
+      rig.model.updateWorldMatrix(true, true);
+      if (ik.hips) ik.hips.getWorldPosition(_ikHipsW);
+      if (ik.chest) ik.chest.getWorldPosition(_ikChestW);
+    }
+  }
+  rig.debug.lean = lean;
+  // ── feet ──
+  if (ik.wLeg >= 0.02) {
+    for (const s of ['l', 'r']) {
+      const leg = ik.leg[s]; if (!leg) continue;
+      leg.end.getWorldPosition(_ikT);
+      const tx = _ikT.x, tz = _ikT.z;
+      let ty = heightAt(tx, tz) + leg.off;
+      const clear = _ikT.y - ty;
+      ty = clamp(ty, _ikT.y - 0.45, _ikT.y + 0.4);
+      let w = ik.wLeg;
+      if (clear > 0.22) w *= clamp(1 - (clear - 0.22) / 0.4, 0, 1);
+      if (w < 0.02) continue;
+      _ikPole.copy(_ikHipsW).addScaledVector(_ikFwd, 1.1).addScaledVector(_ikRight, s === 'l' ? 0.3 : -0.3);
+      _ikAimChain(leg, _ikT.set(tx, ty, tz), _ikPole, w);
+      _ikAlignFoot(leg, tx, tz, w);
+      rig.debug['foot' + s] = { clear, ty };
+    }
+  }
+  // ── hands ──
+  for (const [side, target, wgt] of [['l', tL, ik.wHandL], ['r', tR, ik.wHandR]]) {
+    const arm = ik.arm[side];
+    if (!arm || !target || wgt < 0.02) continue;
+    // scapula protraction: roll the shoulder toward the target (<=9cm, absolute from bind pose — no drift)
+    if (arm.bindPos && arm.root.parent) {
+      arm.root.getWorldPosition(_ikT);
+      const deficit = _ikT.distanceTo(target) - (arm.l1 + arm.l2);
+      const amt = Math.max(0, Math.min(0.09, deficit * 0.6)) * wgt;
+      arm.scap = dampF(arm.scap || 0, amt, 10, dt);
+      if (arm.scap > 0.001) {
+        _ikDir.subVectors(target, _ikT).normalize();
+        arm.root.parent.getWorldQuaternion(_ikQp).invert();
+        _ikDir.applyQuaternion(_ikQp);
+        arm.root.position.copy(arm.bindPos).addScaledVector(_ikDir, arm.scap);
+        arm.root.updateWorldMatrix(true, true);
+      } else if (!arm.root.position.equals(arm.bindPos)) arm.root.position.copy(arm.bindPos);
+    }
+    arm.root.getWorldPosition(_ikT);
+    _ikUp.subVectors(_ikT, _ikChestW); _ikUp.y = 0;
+    if (_ikUp.lengthSq() > 1e-6) _ikUp.normalize(); else _ikUp.copy(_ikRight).multiplyScalar(side === 'l' ? -1 : 1);
+    _ikPole.copy(_ikT).addScaledVector(_ikFwd, -0.8).addScaledVector(_ikUp, 0.5);
+    _ikPole.y -= 0.9;
+    _ikAimChain(arm, target, _ikPole, wgt);
+    rig.debug['hand' + side.toUpperCase()] = target;
+  }
+}
+
 function animateRigMonster(e, dt, t) {
   const rig = e.rig, cfg = rig.cfg;
   const st = e.rawState || e.netState || 'idle';
@@ -3396,7 +3928,7 @@ function syncPlayers(list, selfId) {
       scene.add(e.group);
       playerEnts.set(p.id, e);
     }
-    const wantCls = CLASSES.includes(p.cls) ? p.cls : CLASSES[Math.abs(p.id) % 4];
+    const wantCls = CLASSES.includes(p.cls) ? p.cls : (p.id === selfId && CLASSES.includes(selClass) ? selClass : 'mage'); // server always sends a validated cls (P9.1); local fallback follows the picker, id%4 removed (P10)
     if (e.rigKey !== wantCls) {
       e.rigToken = (e.rigToken || 0) + 1;
       if (e.rig) { e.group.remove(e.rig.wrap); e.rig = null; }
@@ -4834,7 +5366,9 @@ window.__emberfall = {
   camera, playerEnts, monsterEnts, camBlocked, treeColliders,
   get state() { return { camYaw, camPitch, firstPerson, lockId, camZoomOff, camPresetDist: Math.round(camPresetDist * 100) / 100, localPos: { x: localPos.x, y: localPos.y, z: localPos.z }, aimBlend }; },
   setCamYaw(v) { camYaw = v; }, setLocked(v) { locked = v; },
-  rigs() { const out = []; for (const e of [...playerEnts.values(), ...monsterEnts.values(), ...guardEnts.values(), ...petEnts.values()]) if (e.rig) out.push({ kind: e.kind || 'player', rig: e.rig, group: e.group }); return out; },
+  rigs() { const out = []; for (const e of [...playerEnts.values(), ...monsterEnts.values(), ...guardEnts.values(), ...petEnts.values(), ...ambientNPCs]) if (e.rig) out.push({ kind: e.kind || 'player', rig: e.rig, group: e.group }); return out; },
+  staged() { return SHOWCASE.on ? SHOWCASE.staged : []; },
+  classes() { return [...CLASSES]; },
   stats() { const r = renderer.info; return { calls: r.render.calls, tris: r.render.triangles, points: r.render.points, lines: r.render.lines, geometries: r.memory.geometries, textures: r.memory.textures, programs: r.programs?.length ?? 0 }; },
   get selClass() { return selClass; },
   setClass(c) { selectClass(c); },
@@ -4866,13 +5400,21 @@ $('resumeBtn').addEventListener('click', () => { $('pause').classList.add('hidde
 $('leaveBtn').addEventListener('click', () => location.reload());
 // ───────────────────────── P9 character selection ─────────────────────────
 const CLASS_DEFS = {
-  mage: { name: 'Mage', role: 'Spellcaster', gear: [['Weapon', 'Apprentice Staff — two-handed chops'], ['Armour', 'Caster robes & hood'], ['Magic', 'Fire · Frost · Healing']], note: 'Fragile up close, devastating at range. Your spells strike where you look.' },
-  knight: { name: 'Knight', role: 'Guardian', gear: [['Weapon', 'Sword & round shield'], ['Armour', 'Plate & great helm'], ['Magic', 'Lightning bulwark']], note: 'Holds the line. The shield turns frontal blows; lightning cracks corrupted armour.' },
-  rogue: { name: 'Rogue', role: 'Shadowblade', gear: [['Weapon', 'Short blade — fast strikes'], ['Armour', 'Leather & hood'], ['Magic', 'Shadow · Pulse']], note: 'Strike fast and slip away. Dodge through danger and circle behind your foe.' },
-  barbarian: { name: 'Barbarian', role: 'Berserker', gear: [['Weapon', 'Greataxe — sweeping chops'], ['Armour', 'Furs & hide'], ['Magic', 'Flame wave · Root']], note: 'Hits like a falling tree. Slow to start, unstoppable once moving.' },
+  mage: { name: 'Mage', role: 'Spellcaster', icon: '✨', gear: [['Weapon', 'Apprentice Staff'], ['Armour', 'Caster robes & hood'], ['Magic', 'Fire · Frost · Healing']], note: 'Fragile up close, devastating at range. Your spells strike where you look.' },
+  knight: { name: 'Knight', role: 'Guardian', icon: '🛡️', gear: [['Weapon', 'Sword & round shield'], ['Armour', 'Plate & great helm'], ['Magic', 'Lightning bulwark']], note: 'Holds the line. The shield turns frontal blows; lightning cracks corrupted armour.' },
+  rogue: { name: 'Rogue', role: 'Shadowblade', icon: '🗡️', gear: [['Weapon', 'Short blade — fast strikes'], ['Armour', 'Leather & hood'], ['Magic', 'Shadow · Pulse']], note: 'Strike fast and slip away. Dodge through danger and circle behind your foe.' },
+  warrior: { name: 'Warrior', role: 'Bladelord', icon: '⚔️', gear: [['Weapon', 'Claymore & heater shield'], ['Armour', 'Full knight plate'], ['Magic', 'Leaping bladework']], note: 'A duelist in heavy plate. Greatsword arcs and shield bashes break enemy lines.' },
+  archer: { name: 'Archer', role: 'Longbow', icon: '🏹', gear: [['Weapon', 'Wooden longbow'], ['Armour', 'Leather & field kit'], ['Magic', 'Marksmanship']], note: 'Death from the treeline. Keep your distance and let the arrows speak.' },
+  paladin: { name: 'Paladin', role: 'Oathsworn', icon: '☀️', gear: [['Weapon', 'Sword & shield'], ['Armour', 'Gilded plate & mail'], ['Magic', 'Light · Smite']], note: 'A knight sworn to the dawn. Sturdy, radiant, and hard to move.' },
+  necromancer: { name: 'Necromancer', role: 'Deathspeaker', icon: '💀', gear: [['Weapon', 'Ashen staff'], ["Armour", "Witch's dark weave"], ['Magic', 'Frost · Shadow · Drain']], note: 'You speak with the dark between worlds. Frail, but the cold obeys.' },
+  druid: { name: 'Druid', role: 'Wildwalker', icon: '🌿', gear: [['Weapon', 'Oak staff'], ['Armour', 'Forest leathers'], ['Magic', 'Root · Healing · Growth']], note: 'The forest answers. Roots snare your foes while you mend your allies.' },
+  assassin: { name: 'Assassin', role: 'Nightblade', icon: '🌙', gear: [['Weapon', 'Twin short blades'], ['Armour', 'Hooded shadow garb'], ['Magic', 'Pulse · Shadow steps']], note: 'Two blades, no warnings. Strike from the dark and vanish.' },
+  ranger: { name: 'Ranger', role: 'Trailwarden', icon: '🧭', gear: [['Weapon', 'Bow & sidearm'], ['Armour', 'Trail-worn leathers'], ['Magic', 'Tracking · Frost']], note: 'Home anywhere under open sky. Versatile at range and edge alike.' },
+  berserker: { name: 'Berserker', role: 'Ravager', icon: '🪓', gear: [['Weapon', 'Greataxe — sweeping chops'], ['Armour', 'Furs & hide'], ['Magic', 'Flame wave · Root']], note: 'Hits like a falling tree. Slow to start, unstoppable once moving.' },
+  spellblade: { name: 'Spellblade', role: 'Runesinger', icon: '🔮', gear: [['Weapon', 'Runeblade & focus orb'], ['Armour', 'Sage-blue travelling garb'], ['Magic', 'Blade & spell woven']], note: 'Steel in one hand, sorcery in the other. Weave casts between strikes.' },
 };
 let selClass = 'mage';
-try { const sc = localStorage.getItem('emberfall.class'); if (CLASSES.includes(sc)) selClass = sc; } catch (e) { /* storage optional */ }
+try { const sc0 = localStorage.getItem('emberfall.class'); const sc = sc0 === 'barbarian' ? 'berserker' : sc0; if (CLASSES.includes(sc)) selClass = sc; } catch (e) { /* storage optional */ }
 const preview = { ok: false, tok: 0, model: null, mixer: null, group: null };
 let titleEl = null;
 function previewGearHtml(cls) {
@@ -4885,25 +5427,41 @@ function showPreviewClass(cls) {
   const tok = ++preview.tok;
   try { $('charGear').innerHTML = previewGearHtml(cls); } catch (e) {}
   if (!preview.ok) return;
-  loadGLB(RIG_CFG[cls].url).then(gltf => {
+  loadGLB(RIG_CFG[cls].url).then(async gltf => {
     if (!gltf || preview.tok !== tok) return;
     if (preview.model) { preview.scene.remove(preview.model); preview.model.traverse(o => { /* shared geo/mat kept cached */ }); }
     const model = SkeletonUtils.clone(gltf.scene);
     model.traverse(o => { if (o.isMesh && /_LOD[1-9]$/.test(o.name)) o.visible = false; });
+    const cfg = RIG_CFG[cls];
+    let clipList = gltf.animations;
+    if (cfg.retarget === 'kaykit') {
+      sanitizeBoneNames(model);
+      try { clipList = await bakeKayKitClips(model, cfg.url); } catch (e) { clipList = []; }
+      if (preview.tok !== tok) return;
+    }
     const mixer = new THREE.AnimationMixer(model);
-    const idleClip = gltf.animations.find(a => /(^|\|)idle$/i.test(a.name)) || gltf.animations[0];
+    const idleClip = clipList.find(a => /(^|\|)idle$/i.test(a.name)) || clipList[0];
     if (idleClip) { mixer.clipAction(idleClip).play(); mixer.setTime(0.35); }
     model.updateWorldMatrix(true, true);
     const sz = measureSkinnedBox(model).getSize(new THREE.Vector3());
     model.scale.setScalar(1.72 / Math.max(0.05, sz.y));
-    prepRigMaterials(model, {});
+    prepRigMaterials(model, cfg);
     model.traverse(o => { if (o.isMesh) { o.castShadow = false; } });
     // weapon(s) on hand bones, same attachment data as gameplay
-    const cfg = RIG_CFG[cls];
     const addW = (boneName, wname, side) => {
       if (!wname) return;
       const bone = findBoneDeep(model, o => o.isBone && boneName.includes(normBoneName(o)));
       if (!bone) return;
+      const compensate = obj => { // same inherited-scale fix as gameplay attachWeapon (x100 armatures)
+        bone.updateWorldMatrix(true, false);
+        const bs = bone.getWorldScale(new THREE.Vector3()).x || 1;
+        obj.scale.setScalar((model.scale.x || 1) / bs);
+      };
+      if (['orb', 'hammer', 'book', 'pitchfork'].includes(wname)) {
+        const prop = buildProp(wname);
+        if (prop) { bone.add(prop); compensate(prop); }
+        return;
+      }
       loadGLB('/models/weapons/' + wname + '.glb').then(wg => {
         if (!wg || preview.tok !== tok) return;
         const wm = SkeletonUtils.clone(wg.scene);
@@ -4912,10 +5470,13 @@ function showPreviewClass(cls) {
         wm.rotation.set(...(att.rot || [0, 0, 0]));
         if (side === 'L') wm.rotation.y += Math.PI;
         bone.add(wm);
+        compensate(wm);
       });
     };
-    addW(['handslotr', 'handr'], cfg.weaponR, 'R');
-    addW(['handslotl', 'handl'], cfg.weaponL, 'L');
+    addW(['handslotr', 'handr', 'palmr'], cfg.weaponR, 'R');
+    addW(['handslotl', 'handl', 'palml'], cfg.weaponL, 'L');
+    if (cfg.propR) addW(['handslotr', 'handr', 'palmr'], cfg.propR, 'R');
+    if (cfg.propL) addW(['handslotl', 'handl', 'palml'], cfg.propL, 'L');
     const holder = new THREE.Group();
     holder.add(model);
     preview.model = holder; preview.mixer = mixer;
@@ -4924,7 +5485,7 @@ function showPreviewClass(cls) {
 }
 function previewTick(dt) {
   if (!preview.model) return;
-  preview.model.rotation.y += dt * 0.65;
+  if (!preview.dragging && performance.now() - (preview.lastTouch || 0) > 2500) preview.model.rotation.y += dt * 0.65;
   if (preview.mixer) preview.mixer.update(dt);
   preview.renderer.render(preview.scene, preview.camera);
 }
@@ -4950,7 +5511,41 @@ try {
   const key = new THREE.DirectionalLight(0xffe6bb, 2.2); key.position.set(2.5, 4, 3); preview.scene.add(key);
   const rim = new THREE.PointLight(0xff9a4d, 12, 12); rim.position.set(-2.4, 1.4, -2); preview.scene.add(rim);
   preview.ok = true;
-  document.querySelectorAll('.char-card').forEach(b => b.addEventListener('click', () => selectClass(b.dataset.cls)));
+  // generated class cards (12) — replaces the old 4 hardcoded buttons
+  const pickEl = $('charPick');
+  if (pickEl) {
+    pickEl.innerHTML = '';
+    for (const cls of CLASSES) {
+      const d = CLASS_DEFS[cls]; if (!d) continue;
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'char-card' + (cls === selClass ? ' sel' : ''); b.dataset.cls = cls;
+      b.innerHTML = `<span class="char-ico">${d.icon}</span><span class="char-name">${d.name}</span><span class="char-role">${d.role}</span>`;
+      b.addEventListener('click', () => selectClass(cls));
+      pickEl.appendChild(b);
+    }
+  }
+  // drag to rotate, wheel to zoom (auto-rotate resumes after 2.5 s idle)
+  const pc = $('charPreview');
+  let lastPX = 0;
+  pc.addEventListener('pointerdown', ev => { preview.dragging = true; lastPX = ev.clientX; preview.lastTouch = performance.now(); try { pc.setPointerCapture(ev.pointerId); } catch (e) {} });
+  pc.addEventListener('pointermove', ev => {
+    if (!preview.dragging) return;
+    const dx = ev.clientX - lastPX; lastPX = ev.clientX;
+    preview.lastTouch = performance.now();
+    if (preview.model) preview.model.rotation.y += dx * 0.012;
+  });
+  const endDrag = () => { preview.dragging = false; preview.lastTouch = performance.now(); };
+  pc.addEventListener('pointerup', endDrag);
+  pc.addEventListener('pointercancel', endDrag);
+  pc.addEventListener('wheel', ev => {
+    ev.preventDefault();
+    const lookC = new THREE.Vector3(0, 0.92, 0);
+    const dir = preview.camera.position.clone().sub(lookC);
+    dir.setLength(Math.min(5.2, Math.max(1.9, dir.length() + Math.sign(ev.deltaY) * 0.25)));
+    preview.camera.position.copy(lookC).add(dir);
+    preview.camera.lookAt(lookC);
+    preview.lastTouch = performance.now();
+  }, { passive: false });
 } catch (e) { preview.ok = false; }
 selectClass(selClass);
 
@@ -4968,10 +5563,10 @@ $('joinBtn').addEventListener('click', () => startPlay($('roomInput').value.trim
 // stages fixed-camera tableaux of the actual game models for visual QA / before-after evidence.
 const SHOWCASE = (() => {
   const params = new URLSearchParams(location.search);
-  const NAMES = { player: 1, hero: 1, thornback: 2, beast: 2, knight: 3, wraith: 4, ghost: 4, camp: 5, forest: 6, woods: 6, ashwick: 7, village: 7, velhaven: 8, town: 8, combat: 9, battle: 9, firstperson: 10, fp: 10, frostmere: 11, vale: 12, sunken: 12, crypt: 13, dungeon: 13, den: 14, pet: 15, companion: 15, fox: 15, blackroot: 16, ancient: 17, highlands: 18, night: 19, face: 20, closeup: 20, portrait: 20 };
+  const NAMES = { player: 1, hero: 1, thornback: 2, beast: 2, knight: 3, wraith: 4, ghost: 4, camp: 5, forest: 6, woods: 6, ashwick: 7, village: 7, velhaven: 8, town: 8, combat: 9, battle: 9, firstperson: 10, fp: 10, frostmere: 11, vale: 12, sunken: 12, crypt: 13, dungeon: 13, den: 14, pet: 15, companion: 15, fox: 15, blackroot: 16, ancient: 17, highlands: 18, night: 19, face: 20, closeup: 20, portrait: 20, slope: 21, ikslope: 21, grip: 22, cast: 23, staff: 23, pickup: 24, gate: 25, classes: 26, lineup: 26 };
   let shot = null;
   const raw = params.get('shot') || params.get('showcase');
-  if (raw !== null) { const n = parseInt(raw, 10); shot = (Number.isFinite(n) && n >= 1 && n <= 20) ? n : (NAMES[String(raw).toLowerCase()] || 1); }
+  if (raw !== null) { const n = parseInt(raw, 10); shot = (Number.isFinite(n) && n >= 1 && n <= 26) ? n : (NAMES[String(raw).toLowerCase()] || 1); }
   if (shot === null) return { on: false };
   const style = document.createElement('style');
   style.textContent = 'body > *:not(#game) { display: none !important; }';
@@ -4987,6 +5582,7 @@ const SHOWCASE = (() => {
     return e;
   };
   const heroAt = (x, z, yaw, state, extra = {}) => { const e = ent(makeHumanoid({ cloak: 0xe8643c, scarf: 0xf2e3c2, weapon: 'staff', hood: true, hair: 0x4a3220, hairStyle: 'long', ...extra }), x, z, yaw, state); attachRig(e, RIG_CFG.mage); return e; };
+  const classAt = (cls, x, z, yaw, state) => { const e = ent(makeHumanoid({ cloak: 0xe8643c, scarf: 0xf2e3c2, weapon: 'sword', hood: true, hair: 0x4a3220, hairStyle: 'long' }), x, z, yaw, state); attachRig(e, RIG_CFG[cls]); return e; };
   const knightAt = (x, z, yaw, state) => { const e = ent(makeHumanoid({ armor: 0x3a4054, cloak: 0x3a4054, scale: 1.22, helmet: true, horns: true, glowEyes: true, weapon: 'greatsword', cape: true, shield: true, metal: true, skin: 0xb8b0a0 }), x, z, yaw, state); attachRig(e, RIG_CFG.skeleton_warrior); return e; };
   const guardAt = (x, z, yaw, state) => { const e = ent(makeHumanoid({ armor: 0x5a6478, cloak: 0x5a6478, helmet: true, plume: true, weapon: 'sword', metal: true, skin: 0xe8b88a, scarf: 0x8a2432 }), x, z, yaw, state); attachRig(e, RIG_CFG.knight); return e; };
   const thornAt = (x, z, yaw, state) => ent(makeThornback(), x, z, yaw, state);
@@ -5116,6 +5712,44 @@ const SHOWCASE = (() => {
       const gy = heightAt(0, 82);
       setCam(0.72, gy + 1.74, 82.62, 0.05, gy + 1.63, 82.12);
       break; }
+    case 21: { // P10 IK foot placement on a slope (capital road bank, facing along the contour)
+      const sx = 132, sz = -98;
+      const gx = heightAt(sx + 3, sz) - heightAt(sx - 3, sz), gz = heightAt(sx, sz + 3) - heightAt(sx, sz - 3);
+      const yaw = Math.atan2(-gz, gx); // forward perpendicular to gradient -> feet at different heights
+      classAt('knight', sx, sz, yaw, 'idle');
+      const gy = heightAt(sx, sz);
+      setCam(sx + 5.2, gy + 1.9, sz + 6.2, sx, gy + 0.85, sz);
+      break; }
+    case 22: { // P10 IK two-handed grip (berserker greataxe, off-hand on the haft)
+      classAt(globalThis.__gripClass || 'warrior', 0, 82, 0.5, globalThis.__gripState || 'attack'); // authored 2H sword swing: off-hand IK onto the grip (harness may override)
+      const gy = heightAt(0, 82);
+      setCam(2.6, gy + 1.6, 85.4, 0, gy + 1.15, 82);
+      break; }
+    case 23: { // P10 IK staff cast (mage off-hand steadies the staff shaft)
+      classAt('mage', 0, 82, 0.5, 'cast');
+      const gy = heightAt(0, 82);
+      setCam(-2.5, gy + 1.55, 84.7, 0, gy + 1.25, 82);
+      break; }
+    case 24: { // P10 IK pickup reach (rogue gathering)
+      classAt('rogue', 0, 82, 0.5, 'gather');
+      const gy = heightAt(0, 82);
+      setCam(2.3, gy + 1.5, 85.1, 0, gy + 0.95, 82);
+      break; }
+    case 25: { // P10 IK gate interaction (knight reaching for the crypt gate winch)
+      classAt('knight', 2.55, -196.85, Math.PI, 'gather');
+      const gy = heightAt(0, -195);
+      setCam(4.8, gy + 2.0, -191.2, 2.5, gy + 1.1, -196.8);
+      break; }
+    case 26: { // P10 class lineup — six Phase 2 characters (mage/warrior/archer/paladin/necromancer/spellblade)
+      classAt('mage', -4.5, 80.5, 0.35, 'idle');
+      classAt('warrior', -2.7, 81, 0.35, 'idle');
+      classAt('archer', -0.9, 81.3, 0.35, 'idle');
+      classAt('paladin', 0.9, 81.3, 0.35, 'idle');
+      classAt('necromancer', 2.7, 81, 0.35, 'idle');
+      classAt('spellblade', 4.5, 80.5, 0.35, 'idle');
+      const gy = heightAt(0, 81);
+      setCam(0, gy + 2.4, 87.5, 0, gy + 1.05, 80.8);
+      break; }
     case 10: { // first-person: arm + staff frame the knight down the camp road
       knightAt(-4, 68, 2.9, 'idle');
       heroAt(6.5, 76, -0.6, 'idle');
@@ -5208,6 +5842,7 @@ function animate() {
   stepInput(dt);
   if (SHOWCASE.on) stepShowcase(dt, t); else stepCamera(dt, t);
   stepEntities(dt, t);
+  updateAmbientNPCs(dt, t);
   stepBursts(dt);
   stepWindAssets(dt, t);
   const fx = SHOWCASE.on ? SHOWCASE.camLook.x : (joined ? localPos.x : 0), fz = SHOWCASE.on ? SHOWCASE.camLook.z : (joined ? localPos.z : 82);

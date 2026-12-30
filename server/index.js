@@ -20,6 +20,7 @@ const TICK_MS = 50;          // 20 Hz simulation
 const SNAP_MS = 66;          // ~15 Hz snapshots
 const PLAYER_COLORS = [0xe8643c, 0x3c9be8, 0x53c46a, 0xf2b23e, 0xb47ae0];
 const SPAWN_SLOTS = [[-4,84],[4,86],[-7,78],[7,80],[0,90]];
+const CLS_ALIAS = { barbarian: 'berserker' }; // legacy P9 class id -> P10 id (old saves/clients)
 
 const dist2d = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -109,7 +110,7 @@ class Room {
     const slot = this.players.size;
     const [sx, sz] = SPAWN_SLOTS[slot % SPAWN_SLOTS.length];
     const p = {
-      id: uid++, ws, name: name || 'Survivor', cls: CLASSES.includes(cls) ? cls : CLASSES[slot % CLASSES.length], color: PLAYER_COLORS[slot % PLAYER_COLORS.length],
+      id: uid++, ws, name: name || 'Survivor', cls: CLASSES.includes(CLS_ALIAS[cls] || cls) ? (CLS_ALIAS[cls] || cls) : CLASSES[slot % CLASSES.length], color: PLAYER_COLORS[slot % PLAYER_COLORS.length],
       x: sx + (Math.random() - .5) * 2, z: sz + (Math.random() - .5) * 2, y: 0,
       yaw: Math.PI, pitch: 0, camYaw: Math.PI, camPitch: 0, faceYaw: null, aiming: false,
       vx: 0, vz: 0, vy: 0, grounded: true, swimming: false, dodgeT: 0, dodgeCd: 0, jumpCd: 0, aimT: 0, dodgeDx: 0, dodgeDz: 1,
@@ -1153,7 +1154,8 @@ wss.on('connection', ws => {
         else if (msg.a === 'craft') room.craft(player, msg.recipe);
         else if (['fire','frost','lightning','heal','wave','spear','chain','shadow','pulse','root'].includes(msg.a)) room.castSpell(player, msg.a);
         else if (msg.a === 'setClass') {
-          if (CLASSES.includes(msg.cls)) player.cls = msg.cls;
+          const nc = CLS_ALIAS[msg.cls] || msg.cls;
+          if (CLASSES.includes(nc)) player.cls = nc;
         } else if (msg.a === 'petCycle') {
           const pt = player.petId ? room.pets.find(q => q.id === player.petId) : null;
           if (pt && !pt.downed) {

@@ -11,7 +11,7 @@
 export const WORLD_SIZE = 560;  // total span; x,z in [-280,280]
 export const WORLD_BOUND = 272; // movement clamp
 export const MAX_PLAYERS = 5;  // hard design limit per map instance
-export const CLASSES = ['mage', 'knight', 'rogue', 'barbarian', 'assassin', 'paladin', 'necromancer'];  // selectable heroes (P9.1, P10.2)
+export const CLASSES = ['mage', 'knight', 'rogue', 'warrior', 'archer', 'paladin', 'necromancer', 'druid', 'assassin', 'ranger', 'berserker', 'spellblade'];  // 12 playable heroes (P10 Phase 2)
 
 function hash(ix, iz) {
   let h = Math.sin(ix * 127.1 + iz * 311.7) * 43758.5453;
