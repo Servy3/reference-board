@@ -118,3 +118,23 @@ input:focus{outline:2px solid var(--gold)}
   #minimap{width:104px;height:104px}
   .slot{width:44px;height:44px;font-size:19px}
 }
+
+/* ── P6 additions ── */
+#statusRow { display:flex; gap:6px; margin-top:6px; flex-wrap:wrap; }
+.status-chip { font-size:11px; font-weight:700; letter-spacing:.04em; padding:2px 8px; border-radius:9px; color:#fff; text-shadow:0 1px 2px rgba(0,0,0,.6); }
+.status-chip.poison { background:rgba(122,42,160,.85); }
+.status-chip.bleed { background:rgba(168,28,36,.85); }
+.status-chip.exhaust { background:rgba(168,118,28,.85); }
+.status-chip.hot { background:rgba(214,96,32,.85); }
+#lvlTag { text-align:right; font-size:12px; font-weight:700; color:#ffd98a; text-shadow:0 1px 3px rgba(0,0,0,.75); margin-top:3px; }
+#contractTag { margin-top:4px; font-size:12px; color:#ffe9a8; text-shadow:0 1px 3px rgba(0,0,0,.8); }
+#bossBar { position:absolute; top:64px; left:50%; transform:translateX(-50%); width:min(480px,60vw); text-align:center; pointer-events:none; }
+#bossName { font-family:Georgia,serif; font-size:17px; letter-spacing:.14em; color:#ffb0a0; text-shadow:0 2px 6px #000; margin-bottom:3px; }
+.bar.boss { height:12px; border:1px solid rgba(255,150,120,.7); background:rgba(20,4,6,.72); }
+#barBoss { background:linear-gradient(90deg,#c02a1e,#ff7a4d); }
+#lockTag { position:absolute; left:50%; top:44%; transform:translate(-50%,-50%); font-size:26px; color:#ff5d5d; text-shadow:0 0 8px rgba(255,60,60,.9),0 0 2px #000; pointer-events:none; animation:lockPulse 1s ease-in-out infinite; }
+@keyframes lockPulse { 0%,100%{opacity:.75; transform:translate(-50%,-50%) scale(1);} 50%{opacity:1; transform:translate(-50%,-50%) scale(1.18);} }
+.slot.mini { width:46px; height:46px; }
+.slot.mini .slot-icon { font-size:19px; }
+#hotbar { flex-wrap:wrap; justify-content:center; max-width:96vw; }
+.pause-row input[type=range] { accent-color:#e8643c; width:130px; vertical-align:middle; }

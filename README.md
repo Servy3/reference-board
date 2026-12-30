@@ -114,3 +114,25 @@ protocol unchanged; all prior tests still pass):
 to the game URL for staged fixed-camera views of every subject (great for screenshots/QA).
 Details, the before-state audit, honest environment limitations, and the Blender/GLB asset
 pipeline plan live in `docs/visual-overhaul/`.
+
+## P6 — Complete World, Camera, Dungeon & Survival Overhaul
+
+The 240 m prototype diorama is now a **560 m kingdom of 10 regions** (Frostmere's
+frozen lake, Sunken Vale swamps, corrupted Blackroot, the Forgotten Highlands,
+Hollow Lands, Ancient Kingdom ruins) with regional weather (snow/rain), roads and
+fog identity. New systems, all authoritative and synced for ≤5 players:
+
+- **Camera**: collision-aware third person, shoulder aim (RMB), lock-on (G),
+  trauma shake, sensitivity/height settings, smooth FP⇄TP transitions.
+- **Dungeons**: the Bell Crypt and the Hollow Den — enforced walls, boss gates that
+  re-seal, traps, treasure, Elder guardians with attack phases.
+- **Pets**: 7 tameable companions (offer favourite food with E; X = mode, Y = call),
+  each with a role (fighter, poisoner, burden-beast, mender, watcher…).
+- **Monsters**: perception/memory/pack AI, telegraphed charges, slams and heavy
+  strikes, wraith blinks, poison/root statuses, Elder variants.
+- **Survival & magic**: XP/levels, poison/bleeding/exhaustion, regional temperature,
+  campfire rest, contaminated swamp water; 6 new craftable spells (Z, 2, 3, 5, 6, 7)
+  and notice-board contracts.
+
+Evidence: `docs/p6/00-audit.md`, `docs/p6/04-acceptance.md`. Showcase scenes
+`?shot=11`–`?shot=18` stage the new regions, dungeon gates/boss and pets.

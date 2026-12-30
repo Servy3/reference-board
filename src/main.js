@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { heightAt, inTown, LOCATIONS, BUILDINGS } from '../shared/world.js';
+import { heightAt, inTown, LOCATIONS, BUILDINGS, DUNGEONS } from '../shared/world.js';
 import { AudioEngine } from './audio.js';
 
 const $ = id => document.getElementById(id);
@@ -420,12 +420,15 @@ const segDist = (x, z, a, b) => {
   const t = clamp((wx * vx + wz * vz) / (vx * vx + vz * vz || 1), 0, 1);
   return Math.hypot(x - (a[0] + vx * t), z - (a[1] + vz * t));
 };
-const ROADS = [[[0, 82], [18, 40]], [[18, 40], [-12, -38]], [[-12, -38], [30, -45]], [[30, -45], [58, -50]], [[-12, -38], [-68, -78]], [[0, 82], [48, 56]]];
+const ROADS = [[[0, 82], [18, 40]], [[18, 40], [-12, -38]], [[-12, -38], [30, -45]], [[30, -45], [58, -50]], [[-12, -38], [-68, -78]], [[0, 82], [48, 56]],
+  [[66, -52], [120, -120]], [[120, -120], [185, -185]], [[48, 56], [120, 110]], [[120, 110], [185, 165]],
+  [[-58, 8], [-120, 90]], [[-120, 90], [-185, 175]], [[30, -45], [0, -120]], [[0, -120], [0, -215]],
+  [[-68, -78], [-130, -60]], [[-130, -60], [-195, -40]], [[-68, -78], [-120, -130]], [[-120, -130], [-170, -185]]];
 function distToRoad(x, z) { let m = 1e9; for (const r of ROADS) m = Math.min(m, segDist(x, z, r[0], r[1])); return m; }
 
 // ───────────────────────── terrain ─────────────────────────
 {
-  const SIZE = 240, SEG = 160;
+  const SIZE = 560, SEG = 234;
   const geo = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position;
@@ -435,7 +438,7 @@ function distToRoad(x, z) { let m = 1e9; for (const r of ROADS) m = Math.min(m, 
   const rock = new THREE.Color(0x81838d), snowC = new THREE.Color(0xf4f7fc), mud = new THREE.Color(0x8f7557), sand = new THREE.Color(0xd3c093), pathC = new THREE.Color(0xa1865f);
   const leafLitter = new THREE.Color(0x6b5a38), forestFloor = new THREE.Color(0x2e6b3a), cobbleC = new THREE.Color(0x9a8d78);
   const inRect = (x, z, x0, x1, z0, z1) => x > x0 && x < x1 && z > z0 && z < z1;
-  const PADS_C = [[0, 82, 17], [-12, -38, 30], [66, -52, 32]];
+  const PADS_C = [[0, 82, 17], [-12, -38, 30], [66, -52, 32], [185, -185, 34], [-185, 175, 36], [-195, -40, 34], [185, 165, 32], [-170, -185, 32], [0, -215, 36]];
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i);
     const h = heightAt(x, z);
@@ -454,6 +457,20 @@ function distToRoad(x, z) { let m = 1e9; for (const r of ROADS) m = Math.min(m, 
     if (inRect(x, z, -34, 10, -62, -14)) cA.lerp(mud, 0.3);      // Ashwick packed earth
     const dp = Math.hypot(x - 48, z - 54);
     if (dp < 20) cA.lerp(sand, clamp(1 - dp / 20, 0, 1) * 0.8);
+    // ── P6 regional ground identity ──
+    const swampC = new THREE.Color(0x55663c), mireC = new THREE.Color(0x3d4a2e);
+    const dVale = Math.hypot(x + 185, z - 175);
+    if (dVale < 64) { cA.lerp(swampC, 0.55 * (1 - dVale / 64)); if (n2 > 0.3) cA.lerp(mireC, 0.4); }
+    const dBlack = Math.hypot(x + 195, z + 40);
+    if (dBlack < 62) { cA.lerp(new THREE.Color(0x2c3a26), 0.6 * (1 - dBlack / 62)); if (n2 > 0.45) cA.lerp(new THREE.Color(0x4a2c4e), 0.35); }
+    const dFrost = Math.hypot(x - 185, z + 185);
+    if (dFrost < 66) cA.lerp(snowC, clamp(0.75 - dFrost / 110 + (n * 0.5 + 0.5) * 0.25, 0, 0.92));
+    const dHollow = Math.hypot(x + 170, z + 185);
+    if (dHollow < 62) { cA.lerp(new THREE.Color(0x6a6a72), 0.42 * (1 - dHollow / 62)); if (n2 > 0.55) cA.lerp(new THREE.Color(0x3c3c50), 0.4); }
+    const dHigh = Math.hypot(x - 185, z - 165);
+    if (dHigh < 62) { cA.lerp(new THREE.Color(0x7a6a52), 0.4 * (1 - dHigh / 62)); }
+    const dAnc = Math.hypot(x, z + 215);
+    if (dAnc < 64) { cA.lerp(new THREE.Color(0x8d8474), 0.5 * (1 - dAnc / 64)); if (n2 > 0.5) cA.lerp(new THREE.Color(0x5d5648), 0.35); }
     const dr = distToRoad(x, z);
     if (dr < 3.4) cA.lerp(pathC, 0.8 * (1 - dr / 3.4));
     if (h > 6.5 || slope > 1.15) cA.lerp(rock, clamp((h - 6.5) / 5 + (slope > 1.15 ? 0.55 : 0), 0, 1));
@@ -500,6 +517,17 @@ const waterMat = new THREE.ShaderMaterial({
   const foam = new THREE.Mesh(new THREE.RingGeometry(13.4, 14.7, 48), new THREE.MeshBasicMaterial({ color: 0xeaf7ff, transparent: true, opacity: 0.16, depthWrite: false }));
   foam.rotation.x = -Math.PI / 2; foam.position.set(48, -0.12, 54);
   scene.add(foam);
+  // Sunken Vale swamp pools (murky, shared shader)
+  for (const [px, pz, pr] of [[-205, 160, 12], [-162, 196, 11], [-188, 148, 9.5]]) {
+    const pool = new THREE.Mesh(new THREE.CircleGeometry(pr, 40), waterMat);
+    pool.rotation.x = -Math.PI / 2; pool.position.set(px, heightAt(px, pz) + 0.32, pz);
+    scene.add(pool);
+  }
+  // Frostmere frozen lake — pale ice sheet
+  const ice = new THREE.Mesh(new THREE.CircleGeometry(21, 48), new THREE.MeshStandardMaterial({ color: 0xcfe4f2, roughness: 0.32, metalness: 0.08, envMapIntensity: 0.9, transparent: true, opacity: 0.96 }));
+  ice.rotation.x = -Math.PI / 2; ice.position.set(222, heightAt(222, -158) + 0.14, -158);
+  ice.receiveShadow = true;
+  scene.add(ice);
 }
 // distant mountain silhouettes — noise-displaced cones with snow caps (vertex colors)
 {
@@ -535,18 +563,28 @@ const waterMat = new THREE.ShaderMaterial({
 const dummy = new THREE.Object3D();
 function scatter(count, placer) { const out = []; let guard = 0; while (out.length < count && guard++ < count * 40) { const p = placer(); if (p) out.push(p); } return out; }
 const clearOfTown = (x, z) => !(x > 40 && x < 92 && z > -78 && z < -26);
+const OUTER_CENTERS = [[185, -185], [-185, 175], [-195, -40], [185, 165], [-170, -185], [0, -215]];
 function treeSpots() {
-  return scatter(205, () => {
-    const x = rand() * 232 - 116, z = rand() * 232 - 116;
-    const pads = [[0, 82, 15], [-12, -38, 26], [66, -52, 30], [48, 54, 17], [-68, -78, 15]];
+  return scatter(330, () => {
+    let x, z;
+    if (rand() < 0.38) { // outer kingdom groves & wilds
+      const c = OUTER_CENTERS[Math.floor(rand() * OUTER_CENTERS.length)];
+      const a = rand() * 6.28, rr = 14 + rand() * 48;
+      x = c[0] + Math.cos(a) * rr; z = c[1] + Math.sin(a) * rr;
+    } else { x = rand() * 232 - 116; z = rand() * 232 - 116; }
+    const pads = [[0, 82, 15], [-12, -38, 26], [66, -52, 30], [48, 54, 17], [-68, -78, 15], [185, -185, 20], [-185, 175, 20], [-195, -40, 18], [185, 165, 18], [-170, -185, 18], [0, -215, 20], [222, -158, 24], [-195, -42, 22], [0, -197, 24]];
     for (const p of pads) if (Math.hypot(x - p[0], z - p[1]) < p[2]) return null;
     for (const b of BUILDINGS) if (Math.abs(x - b.x) < b.w / 2 + 3 && Math.abs(z - b.z) < b.d / 2 + 3) return null;
     if (distToRoad(x, z) < 4) return null;
-    let prob = 0.22;
+    let prob = 0.24;
     if (x < -30 && z > -32 && z < 34) prob = 0.9;
     if (z < -55) prob = 0.5;
+    const dOut = Math.min(...OUTER_CENTERS.map(c => Math.hypot(x - c[0], z - c[1])));
+    if (dOut < 58) prob = 0.72;
+    if (Math.hypot(x + 195, z + 40) < 55) prob = 0.85; // Blackroot choked woods
     if (rand() > prob) return null;
-    return { x, z, s: 0.85 + rand() * 0.75, pine: z < -56 || x < -84 || heightAt(x, z) > 7.5, rot: rand() * 6.28 };
+    const inSwamp = Math.hypot(x + 185, z - 175) < 58;
+    return { x, z, s: (inSwamp ? 0.7 : 0.85) + rand() * 0.75, pine: (z < -56 || x < -84 || heightAt(x, z) > 7.5) && !inSwamp && Math.hypot(x + 195, z + 40) > 30, rot: rand() * 6.28 };
   });
 }
 function nonIdx(geos) { return geos.map(g => g.index ? g.toNonIndexed() : g); }
@@ -648,6 +686,9 @@ function tuftGeo() {
     dummy.position.set(t.x, y - 0.06, t.z); dummy.rotation.set(0, t.rot, 0); dummy.scale.setScalar(t.s);
     dummy.updateMatrix(); canopyIM.setMatrixAt(i, dummy.matrix);
     canopyIM.setColorAt(i, cTmp.setRGB(0.82 + rand() * 0.35, 0.88 + rand() * 0.3, 0.78 + rand() * 0.3));
+    if (Math.hypot(t.x + 195, t.z + 40) < 55) canopyIM.setColorAt(i, cTmp.setRGB(0.42, 0.5, 0.55)); // Blackroot blight
+    else if (Math.hypot(t.x + 185, t.z - 175) < 58) canopyIM.setColorAt(i, cTmp.setRGB(0.7, 0.8, 0.55)); // swamp olive
+    else if (t.z < -80 || heightAt(t.x, t.z) > 8) canopyIM.setColorAt(i, cTmp.setRGB(0.75, 0.82, 0.78)); // frost-pale
   });
   pines.forEach((t, i) => {
     const y = heightAt(t.x, t.z);
@@ -663,7 +704,7 @@ function tuftGeo() {
     scene.add(im);
   }
   // rocks — faceted sculpted boulders
-  const rockPts = scatter(150, () => { const x = rand() * 230 - 115, z = rand() * 230 - 115; if (Math.hypot(x, z - 82) < 13) return null; return { x, z, s: 0.35 + rand() * 1.6, rot: rand() * 6.28 }; });
+  const rockPts = scatter(240, () => { const x = rand() * 520 - 260, z = rand() * 520 - 260; if (Math.hypot(x, z - 82) < 13) return null; return { x, z, s: 0.35 + rand() * 1.6, rot: rand() * 6.28 }; });
   const rockIM = new THREE.InstancedMesh(blobGeo(0.85, 1, 0.3, 3.3, 0.35), texMat(stoneTex, 0xb5b0a6, 1, { flat: true, bump: 0.5 }), rockPts.length);
   rockPts.forEach((p, i) => {
     dummy.position.set(p.x, heightAt(p.x, p.z) + 0.22 * p.s, p.z);
@@ -698,9 +739,13 @@ function tuftGeo() {
     for (const b of BUILDINGS) if (Math.abs(x - b.x) < b.w / 2 + 1 && Math.abs(z - b.z) < b.d / 2 + 1) return false;
     return true;
   };
-  const grassPts = scatter(2400, () => {
-    const x = rand() * 230 - 115, z = rand() * 230 - 115;
-    if (z < -80 || !awayFromStuff(x, z)) return null;
+  const grassPts = scatter(3000, () => {
+    let x, z;
+    if (rand() < 0.3) { const c = OUTER_CENTERS[Math.floor(rand() * OUTER_CENTERS.length)]; const a = rand() * 6.28, rr = rand() * 52; x = c[0] + Math.cos(a) * rr; z = c[1] + Math.sin(a) * rr; }
+    else { x = rand() * 230 - 115; z = rand() * 230 - 115; }
+    if (z < -80 && Math.hypot(x - 185, z + 185) > 55) return null;
+    if (!awayFromStuff(x, z)) return null;
+    if (Math.hypot(x - 185, z + 185) < 50 && rand() < 0.75) return null; // thin grass in frost
     if (x < -30 && z > -32 && z < 34 && rand() < 0.55) return null; // sparser in deep forest
     return { x, z };
   });
@@ -927,11 +972,82 @@ function makeHouse(b, opts = {}) {
   scene.add(g);
   return g;
 }
+function makeDungeonWall(b) {
+  const g = new THREE.Group();
+  const y = heightAt(b.x, b.z);
+  g.position.set(b.x, y, b.z);
+  const den = b.x < -100;
+  const wallM = stdStone(Math.max(2, Math.max(b.w, b.d) / 2.2), 1.6, den ? 0x6a6258 : 0x8f897c);
+  const H = 3.4;
+  box(b.w, H, b.d, wallM, 0, H / 2, 0, g);
+  box(b.w + 0.35, 0.42, b.d + 0.35, stdStone(2, 1, den ? 0x59534c : 0x7d7669), 0, H + 0.18, 0, g); // cornice cap
+  box(b.w + 0.2, 0.3, b.d + 0.2, stdStone(2, 1, 0x4c463f), 0, 0.15, 0, g); // damp plinth
+  // recessed blind-arch panels on the long faces
+  const panelM = mat(den ? 0x3d3833 : 0x655e54, 0.95);
+  const alongX = b.w >= b.d, len = alongX ? b.w : b.d, n = Math.max(2, Math.round(len / 3.2));
+  for (let i = 0; i < n; i++) {
+    const off = -len / 2 + (i + 0.5) * (len / n);
+    for (const s of [-1, 1]) {
+      const px = alongX ? off : s * (b.w / 2 + 0.02), pz = alongX ? s * (b.d / 2 + 0.02) : off;
+      const p = box(alongX ? 1.5 : 0.06, 2.1, alongX ? 0.06 : 1.5, panelM, px, 1.55, pz, g);
+      p.castShadow = false; p.receiveShadow = false;
+    }
+  }
+  scene.add(g);
+  return g;
+}
+const dungeonGates = {};
+function makeDungeonGate(dg) {
+  const g = new THREE.Group();
+  const y = heightAt(dg.gate.x, dg.gate.z);
+  g.position.set(dg.gate.x, y, dg.gate.z);
+  const ironM = mat(0x23222e, 0.45, 0.8);
+  const stoneM2 = stdStone(1, 2, 0x8f897c);
+  for (const sx of [-1, 1]) {
+    box(0.55, 3.5, 0.55, stoneM2, sx * (dg.gate.w / 2 + 0.25), 1.75, 0, g);
+    cone(0.5, 0.65, stoneM2, sx * (dg.gate.w / 2 + 0.25), 3.85, 0, g, 4);
+  }
+  box(dg.gate.w + 1.1, 0.5, 0.5, stoneM2, 0, 3.55, 0, g); // lintel
+  const barN = 7;
+  for (let i = 0; i <= barN; i++) {
+    const bx = -dg.gate.w / 2 + (i / barN) * dg.gate.w;
+    cyl(0.045, 0.045, 3.1, ironM, bx, 1.6, 0, g, 6);
+    cone(0.09, 0.3, ironM, bx, 3.28, 0, g, 6);
+  }
+  for (const by of [0.7, 1.9, 3.0]) box(dg.gate.w, 0.12, 0.08, ironM, 0, by, 0, g);
+  // glowing seal disc (fades when the guardian falls)
+  const seal = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.8, 24), new THREE.MeshBasicMaterial({ color: dg.light, transparent: true, opacity: 0.9, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }));
+  seal.position.set(0, 1.9, 0.12); g.add(seal);
+  const sealGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: dg.light, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }));
+  sealGlow.scale.set(3.2, 3.2, 1); sealGlow.position.set(0, 1.9, 0.2); g.add(sealGlow);
+  // entrance braziers with flame cones
+  const flameM = new THREE.MeshStandardMaterial({ color: 0xff8a3c, emissive: 0xff6a1a, emissiveIntensity: 2.4, roughness: 0.6 });
+  for (const sx of [-1, 1]) {
+    cyl(0.09, 0.16, 1.15, ironM, sx * (dg.gate.w / 2 + 1.1), 0.58, 1.1, g, 7);
+    cyl(0.34, 0.18, 0.3, ironM, sx * (dg.gate.w / 2 + 1.1), 1.25, 1.1, g, 8);
+    const fl = cone(0.2, 0.75, flameM, sx * (dg.gate.w / 2 + 1.1), 1.72, 1.1, g, 8);
+    fl.castShadow = false;
+  }
+  scene.add(g);
+  // broken roof slabs over the crypt halls (open-air ruins, partial cover)
+  const slabM = stdStone(3, 1.4, 0x7d7669);
+  for (let i = 0; i < 4; i++) {
+    const sx = dg.x + (rand() - .5) * dg.w * 0.55, sz = dg.z + (rand() - .5) * dg.d * 0.55;
+    const sl = box(5 + rand() * 3, 0.35, 3.4 + rand() * 1.6, slabM, sx, heightAt(sx, sz) + 3.9, sz, scene, 0);
+    sl.position.sx = sx;
+    sl.rotation.set((rand() - .5) * 0.09, rand() * 6.28, (rand() - .5) * 0.09);
+    sl.castShadow = true; sl.receiveShadow = true;
+  }
+  dungeonGates[dg.id] = { group: g, seal, sealGlow, light: dg.light };
+  return g;
+}
+
 for (const b of BUILDINGS) {
   if (b.kind === 'house') makeHouse(b, { dark: b.z < -20 && b.x < 30, stone: b.x > 40 });
   else if (b.kind === 'towerHouse') makeHouse(b, { h: 5.2, roof: 0x61779c });
   else if (b.kind === 'hall') makeHouse(b, { h: 5.4, stone: true, roof: 0x8a3a46 });
   else if (b.kind === 'market') makeHouse(b, { h: 3.2, roof: 0xb45a34 });
+  else if (b.kind === 'dungeonWall') makeDungeonWall(b);
   else if (b.kind === 'pillar') {
     const g = new THREE.Group(); g.position.set(b.x, heightAt(b.x, b.z), b.z); g.rotation.y = rand() * 6.28;
     const sm = stdStone(1, 2, 0xa39a8a);
@@ -1294,6 +1410,7 @@ function makeGlowTexture() {
   const t = new THREE.CanvasTexture(c); return t;
 }
 const glowTex = makeGlowTexture();
+for (const dg of DUNGEONS) makeDungeonGate(dg); // gates built after textures exist (glowTex TDZ)
 function nameSprite(text, colorCss) {
   const c = document.createElement('canvas'); c.width = 256; c.height = 56;
   const ctx = c.getContext('2d');
@@ -1856,6 +1973,7 @@ function makeAmbient(count, color, size, opacity) {
 }
 const fireflies = makeAmbient(220, 0xd8ff9a, 0.22, 0.0);
 const snowPts = makeAmbient(420, 0xffffff, 0.14, 0.0);
+const rainPts = makeAmbient(560, 0xa9c6e0, 0.13, 0.0);
 const pollen = makeAmbient(160, 0xffe9a8, 0.1, 0.55);
 function stepAmbient(pts, dt, cx, cy, cz, fallSpeed, sway) {
   const pos = pts.geometry.attributes.position;
@@ -1942,15 +2060,219 @@ const fpRig = new THREE.Group();
 }
 
 // ───────────────────────── entity pools ─────────────────────────
-const playerEnts = new Map(), monsterEnts = new Map(), guardEnts = new Map();
+const playerEnts = new Map(), monsterEnts = new Map(), guardEnts = new Map(), petEnts = new Map();
 const nodeEnts = new Map(), dropEnts = new Map(), projEnts = new Map();
-const ELEMENT_COLORS = { fire: 0xff7a2a, frost: 0x7ad4ff, lightning: 0xc9a2ff, shadow: 0xa06aff, physical: 0xffe9b8, heal: 0x7aff9a };
+const ELEMENT_COLORS = { fire: 0xff7a2a, frost: 0x7ad4ff, lightning: 0xc9a2ff, shadow: 0xa06aff, physical: 0xffe9b8, heal: 0x7aff9a, nature: 0x8adf5a };
 
 function entBase(parts, barW, barY, barColor) {
   const bar = makeHpBar(barW, barY, barColor);
   parts.group.add(bar);
   return { ...parts, bar, tx: 0, ty: 0, tz: 0, tyaw: 0, speedNow: 0, animT: rand() * 5, lastState: '', atkPhase: 1, castPhase: 1, deadT: 0, hpRatio: 1, flashNow: false };
 }
+
+// ───────────────────────── companion animals ─────────────────────────
+function makeAnimal(kind) {
+  const g = new THREE.Group();
+  const bodyG = new THREE.Group(); g.add(bodyG);
+  const legs = [], ears = [];
+  let tail = null, wings = null, headG = null, glow = null, antlers = null;
+  const cfg = {
+    fox:    { len: 0.95, h: 0.62, leg: 0.42, fur: 0xd87838, belly: 0xf2e3cc, ear: 'point', tail: 'bushy', snout: 0.26 },
+    wolf:   { len: 1.25, h: 0.85, leg: 0.58, fur: 0x7a7f8c, belly: 0xb8bcc4, ear: 'point', tail: 'bushy', snout: 0.34 },
+    hound:  { len: 1.15, h: 0.78, leg: 0.55, fur: 0x8a6238, belly: 0xc4a878, ear: 'flop',  tail: 'thin',  snout: 0.32 },
+    cat:    { len: 0.72, h: 0.48, leg: 0.34, fur: 0x3a3348, belly: 0x5d5470, ear: 'point', tail: 'thin',  snout: 0.16 },
+    deer:   { len: 1.2,  h: 0.95, leg: 0.78, fur: 0xb08a5e, belly: 0xe0c8a0, ear: 'point', tail: 'stub',  snout: 0.28 },
+    owl:    { len: 0.5,  h: 0.62, leg: 0.22, fur: 0x8a6a4a, belly: 0xd8c4a4, ear: 'tuft',  tail: 'stub',  snout: 0.12 },
+    spirit: { len: 0.9,  h: 0.7,  leg: 0.3,  fur: 0x9ad4ff, belly: 0xd8f0ff, ear: 'point', tail: 'wisp',  snout: 0.22 },
+  }[kind];
+  const furM = kind === 'spirit'
+    ? new THREE.MeshStandardMaterial({ color: cfg.fur, transparent: true, opacity: 0.72, roughness: 0.3, emissive: 0x6ab8ff, emissiveIntensity: 1.1 })
+    : mat(cfg.fur, 0.92);
+  const bellyM = kind === 'spirit' ? furM : mat(cfg.belly, 0.95);
+  const darkM = mat(0x2c241c, 0.7);
+  const bodyY = cfg.leg + cfg.h * 0.42;
+  if (kind === 'owl') {
+    // upright perched body
+    const b = new THREE.Mesh(blobGeo(cfg.h * 0.52, 1, 0.1, 3.3), furM);
+    b.position.y = bodyY + 0.08; b.scale.set(1, 1.25, 0.9); b.castShadow = true; bodyG.add(b);
+    const ch = new THREE.Mesh(blobGeo(cfg.h * 0.4, 1, 0.1, 4.1), bellyM);
+    ch.position.set(0, bodyY + 0.02, cfg.len * 0.24); ch.scale.set(0.85, 1.2, 0.6); bodyG.add(ch);
+    headG = new THREE.Group(); headG.position.set(0, bodyY + cfg.h * 0.52, cfg.len * 0.12); bodyG.add(headG);
+    const hd = new THREE.Mesh(blobGeo(cfg.h * 0.42, 1, 0.12, 5.2), furM); hd.castShadow = true; headG.add(hd);
+    const faceM = mat(0xe8dcc0, 0.9);
+    for (const sx of [-1, 1]) {
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(cfg.h * 0.2, 12), faceM);
+      disc.position.set(sx * cfg.h * 0.17, 0.02, cfg.h * 0.36); headG.add(disc);
+      const eye = sph(cfg.h * 0.1, mat(0x201408, 0.25, 0, 0xff9a2a, 0.9), sx * cfg.h * 0.17, 0.04, cfg.h * 0.4, headG, 8, 6);
+      eye.castShadow = false;
+    }
+    cone(0.07, 0.14, mat(0xd8a83c, 0.5), 0, -cfg.h * 0.1, cfg.h * 0.4, headG, 6).rotation.x = Math.PI / 2 + 0.5;
+    for (const sx of [-1, 1]) {
+      const tuft = cone(0.07, 0.28, furM, sx * cfg.h * 0.3, cfg.h * 0.42, 0, headG, 5);
+      tuft.rotation.z = -sx * 0.3; ears.push(tuft);
+    }
+    wings = [];
+    for (const sx of [-1, 1]) {
+      const wg = new THREE.Group(); wg.position.set(sx * cfg.h * 0.42, bodyY + cfg.h * 0.3, 0); bodyG.add(wg);
+      const wm = new THREE.Mesh(blobGeo(cfg.h * 0.34, 1, 0.2, sx * 2 + 6), furM);
+      wm.position.set(sx * cfg.h * 0.3, -cfg.h * 0.28, -cfg.len * 0.08); wm.scale.set(0.45, 1.25, 1.1); wm.castShadow = true; wg.add(wm);
+      wings.push(wg);
+    }
+    for (const sx of [-1, 1]) cyl(0.03, 0.035, cfg.leg, mat(0xd8a83c, 0.6), sx * 0.09, cfg.leg / 2, 0.05, bodyG, 6);
+  } else {
+    // quadruped body: chest + hips + belly blend
+    const bodyRad = cfg.h * 0.52;
+    const chest = new THREE.Mesh(blobGeo(bodyRad, 1, 0.14, 1.3), furM);
+    chest.position.set(0, bodyY, cfg.len * 0.26); chest.castShadow = true; bodyG.add(chest);
+    const hips = new THREE.Mesh(blobGeo(bodyRad * 0.94, 1, 0.14, 2.6), furM);
+    hips.position.set(0, bodyY + 0.02, -cfg.len * 0.3); hips.castShadow = true; bodyG.add(hips);
+    const mid = cyl(bodyRad * 0.88, bodyRad * 0.9, cfg.len * 0.62, furM, 0, bodyY, -cfg.len * 0.02, bodyG, 12);
+    mid.rotation.x = Math.PI / 2;
+    const bel = new THREE.Mesh(blobGeo(bodyRad * 0.8, 1, 0.12, 4.4), bellyM);
+    bel.position.set(0, bodyY - bodyRad * 0.3, cfg.len * 0.05); bel.scale.set(0.9, 0.75, 1.3); bodyG.add(bel);
+    // neck + head
+    headG = new THREE.Group();
+    const neckTop = kind === 'deer' ? bodyY + cfg.h * 0.55 : bodyY + cfg.h * 0.3;
+    headG.position.set(0, neckTop, cfg.len * 0.48);
+    bodyG.add(headG);
+    const neck = cyl(bodyRad * 0.55, bodyRad * 0.78, (neckTop - bodyY) + bodyRad * 0.7, furM, 0, -(neckTop - bodyY) / 2 - 0.05, -cfg.len * 0.1, headG, 10);
+    neck.rotation.x = kind === 'deer' ? -0.5 : -0.9;
+    const skullR = kind === 'cat' ? 0.21 : bodyRad * 0.62;
+    const skull = new THREE.Mesh(blobGeo(skullR, 1, 0.12, kind.length * 1.7), furM);
+    skull.castShadow = true; headG.add(skull);
+    const snout = new THREE.Mesh(blobGeo(skullR * 0.55, 1, 0.12, kind.length + 2), bellyM);
+    snout.position.set(0, -skullR * 0.18, skullR * 1.05); snout.scale.set(1, 0.8, 1.5); headG.add(snout);
+    const nose = sph(skullR * 0.22, mat(0x1c1410, 0.35), 0, -skullR * 0.08, skullR * 1.72, headG, 7, 6);
+    nose.scale.set(1.25, 0.8, 0.7);
+    const eyeCol = kind === 'cat' ? 0x7aff9a : kind === 'spirit' ? 0xbfe8ff : 0x2a1a0e;
+    for (const sx of [-1, 1]) {
+      const eye = sph(skullR * 0.17, mat(eyeCol, 0.25, 0, eyeCol, kind === 'cat' || kind === 'spirit' ? 1.4 : 0.12), sx * skullR * 0.52, skullR * 0.28, skullR * 0.78, headG, 8, 6);
+      eye.castShadow = false;
+      if (cfg.ear === 'point') {
+        const ear = cone(skullR * 0.34, skullR * 0.85, furM, sx * skullR * 0.52, skullR * 0.95, -skullR * 0.1, headG, 5);
+        ear.rotation.z = -sx * 0.18; ears.push(ear);
+        const inner = cone(skullR * 0.18, skullR * 0.5, bellyM, sx * skullR * 0.52, skullR * 0.9, skullR * 0.08, headG, 5);
+        inner.rotation.z = -sx * 0.18; inner.castShadow = false;
+      } else if (cfg.ear === 'flop') {
+        const ear = new THREE.Mesh(blobGeo(skullR * 0.3, 1, 0.16, sx * 3 + 3), furM);
+        ear.position.set(sx * skullR * 0.72, skullR * 0.25, 0); ear.scale.set(0.5, 1.5, 0.85); ear.castShadow = true; headG.add(ear); ears.push(ear);
+      }
+    }
+    if (kind === 'deer') {
+      antlers = new THREE.Group(); headG.add(antlers);
+      const antM = mat(0xcbb894, 0.85);
+      for (const sx of [-1, 1]) {
+        const ag = new THREE.Group(); ag.position.set(sx * skullR * 0.45, skullR * 0.85, -skullR * 0.15); antlers.add(ag);
+        tubeMesh([[0, 0, 0], [sx * 0.09, 0.26, -0.05], [sx * 0.16, 0.5, -0.12]], 0.035, 0.014, antM, ag, 6, 6);
+        tubeMesh([[sx * 0.1, 0.3, -0.06], [sx * 0.26, 0.42, 0.02]], 0.022, 0.008, antM, ag, 5, 5);
+        tubeMesh([[sx * 0.15, 0.46, -0.1], [sx * 0.1, 0.66, -0.04]], 0.02, 0.007, antM, ag, 5, 5);
+      }
+    }
+    // legs with hip pivots
+    const legR = kind === 'cat' ? 0.045 : kind === 'deer' ? 0.06 : 0.075;
+    for (const [lx, lz] of [[-bodyRad * 0.55, cfg.len * 0.3], [bodyRad * 0.55, cfg.len * 0.3], [-bodyRad * 0.55, -cfg.len * 0.32], [bodyRad * 0.55, -cfg.len * 0.32]]) {
+      const hip = new THREE.Group(); hip.position.set(lx, bodyY - bodyRad * 0.2, lz); bodyG.add(hip);
+      cyl(legR * 1.25, legR * 0.8, cfg.leg * 0.62, furM, 0, -cfg.leg * 0.3, 0, hip, 7);
+      cyl(legR * 0.75, legR * 0.6, cfg.leg * 0.45, bellyM, 0, -cfg.leg * 0.78, 0.012, hip, 7);
+      box(legR * 1.9, legR * 1.1, legR * 2.6, darkM, 0, -cfg.leg + bodyRad * 0.2, legR * 0.7, hip);
+      legs.push(hip);
+    }
+    // tail
+    tail = new THREE.Group(); tail.position.set(0, bodyY + bodyRad * 0.25, -cfg.len * 0.52); bodyG.add(tail);
+    if (cfg.tail === 'bushy') {
+      const tm = new THREE.Mesh(blobGeo(0.16, 1, 0.16, kind.length * 2.3), furM);
+      tm.position.set(0, 0.12, -0.24); tm.scale.set(0.9, 0.9, 2.2); tm.castShadow = true; tail.add(tm);
+      const tip = new THREE.Mesh(blobGeo(0.13, 1, 0.16, 7.7), bellyM);
+      tip.position.set(0, 0.16, -0.48); tip.scale.set(0.85, 0.8, 1.4); tail.add(tip);
+      tail.rotation.x = 0.5;
+    } else if (cfg.tail === 'thin') {
+      tubeMesh([[0, 0, 0], [0, 0.22, -0.16], [0, 0.42, -0.2]], 0.035, 0.012, furM, tail, 6, 6);
+      if (kind === 'cat') tubeMesh([[0, 0.42, -0.2], [0.03, 0.58, -0.14]], 0.02, 0.008, furM, tail, 5, 5);
+    } else if (cfg.tail === 'wisp') {
+      const flameM = new THREE.MeshStandardMaterial({ color: 0x9ad4ff, emissive: 0x6ab8ff, emissiveIntensity: 2, transparent: true, opacity: 0.85, roughness: 0.4 });
+      for (let i = 0; i < 3; i++) { const f = cone(0.09 - i * 0.02, 0.4, flameM, (i - 1) * 0.09, 0.22, -0.18 - i * 0.1, tail, 7); f.castShadow = false; }
+      glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0x9ad4ff, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+      glow.scale.set(2.6, 2.6, 1); glow.position.y = bodyY; g.add(glow);
+    }
+    if (kind === 'spirit') {
+      // spirit legs trail into wisps instead of feet
+      const wispM2 = new THREE.MeshStandardMaterial({ color: 0x9ad4ff, emissive: 0x6ab8ff, emissiveIntensity: 1.6, transparent: true, opacity: 0.8 });
+      legs.forEach(hip => { const f = cone(0.06, 0.3, wispM2, 0, -cfg.leg - 0.05, 0, hip, 6); f.rotation.x = Math.PI; f.castShadow = false; });
+    }
+  }
+  g.traverse(o => { if (o.isMesh) o.castShadow = o.castShadow || false; });
+  return { group: g, bodyG, headG, legs, ears, tail, wings, antlers, glow };
+}
+const petEnts2 = petEnts;
+function syncPets(list) {
+  const seen = new Set();
+  for (const pt of list) {
+    seen.add(pt.id);
+    let e = petEnts.get(pt.id);
+    if (!e) {
+      const parts = makeAnimal(pt.kind);
+      e = entBase(parts, 1.15, pt.kind === 'owl' ? 2.1 : 1.6, 0x9ad4ff);
+      e.kind = pt.kind; e.tx = pt.x; e.ty = pt.y; e.tz = pt.z; e.tyaw = pt.yaw;
+      e.group.position.set(pt.x, pt.y, pt.z);
+      e.bar.visible = !!pt.ownerId;
+      scene.add(e.group);
+      petEnts.set(pt.id, e);
+    }
+    e.tx = pt.x; e.ty = pt.y; e.tz = pt.z; e.tyaw = pt.yaw;
+    e.ownerId = pt.ownerId; e.mode = pt.mode; e.downed = pt.downed;
+    e.hpRatio = pt.hp / pt.maxHp; e.flashNow = pt.flash;
+    if (e.name !== pt.name || e.mode !== pt.mode) {
+      e.name = pt.name; e.mode = pt.mode;
+      const old = e.group.children.find(c => c.userData.petLabel);
+      if (old) e.group.remove(old);
+      const labelText = pt.name ? `${pt.name} · ${pt.mode}` : `wild ${pt.kind}`;
+      const lab = nameSprite(labelText, pt.ownerId ? '#bfe4ff' : '#cfd4c8');
+      lab.position.y = pt.kind === 'owl' ? 2.35 : 1.95;
+      lab.scale.set(2.1, 0.46, 1);
+      lab.userData.petLabel = true;
+      if (!pt.ownerId) lab.material.opacity = 0.8;
+      e.group.add(lab);
+      if (e.bar) e.bar.visible = !!pt.ownerId;
+    }
+    if (e.bar) e.bar.visible = !!pt.ownerId && !pt.downed;
+  }
+  for (const [id, e] of petEnts) if (!seen.has(id)) { unregisterCloth(e.group); scene.remove(e.group); petEnts.delete(id); }
+}
+function animatePet(e, dt, t) {
+  if (e.animSeed === undefined) e.animSeed = e.animT || 0;
+  e.animT += dt * (2 + clamp(e.speedNow / 3, 0, 1.6) * 5);
+  const ph = e.animT, mb = clamp(e.speedNow / 3, 0, 1);
+  if (e.downed) {
+    e.group.rotation.z = dampF(e.group.rotation.z, 0.5, 6, dt);
+    e.bodyG.position.y = dampF(e.bodyG.position.y, -0.16, 6, dt);
+    if (e.headG) e.headG.rotation.x = dampF(e.headG.rotation.x, 0.5, 6, dt);
+    return;
+  }
+  e.group.rotation.z = dampF(e.group.rotation.z, 0, 8, dt);
+  e.bodyG.position.y = Math.abs(Math.sin(ph)) * 0.055 * mb + Math.sin(t * 2 + ph * 0.2) * 0.012;
+  e.bodyG.rotation.x = Math.sin(ph * 2) * 0.03 * mb;
+  if (e.legs.length) {
+    const phases = [0, Math.PI, Math.PI, 0];
+    e.legs.forEach((hip, i) => { hip.rotation.x = Math.sin(ph + phases[i] * 1.4) * 0.55 * mb; });
+  }
+  if (e.tail) {
+    const wag = e.kind === 'cat' ? 0.14 : 0.3;
+    e.tail.rotation.y = Math.sin(t * (e.kind === 'deer' ? 3.2 : 5.2) + ph) * wag * (0.5 + mb * 0.7);
+    if (e.kind === 'spirit') e.tail.rotation.x = 0.4 + Math.sin(t * 3 + ph) * 0.22;
+  }
+  if (e.headG) {
+    e.headG.rotation.y = Math.sin(t * 0.6 + e.animSeed * 3) * 0.22 * (1 - mb);
+    e.headG.rotation.x = (e.kind === 'deer' ? -0.12 : 0.06) + Math.sin(ph * 2) * 0.05 * mb + (e.downed ? 0.5 : 0);
+    if (e.kind === 'owl') e.headG.rotation.y = Math.sin(t * 0.9 + e.animSeed * 5) * 0.85 * (1 - mb * 0.6);
+  }
+  if (e.ears) e.ears.forEach((ear, i) => { ear.rotation.z += Math.sin(t * 3.1 + i * 2.2 + e.animSeed) * 0.0012; });
+  if (e.wings) {
+    const flap = e.speedNow > 1.2 ? Math.sin(t * 13 + e.animSeed * 4) * 0.75 : Math.sin(t * 1.7 + e.animSeed) * 0.06;
+    e.wings[0].rotation.z = flap; e.wings[1].rotation.z = -flap;
+  }
+  if (e.glow) { const s = 2.4 + Math.sin(t * 3.4 + e.animSeed) * 0.35; e.glow.scale.set(s, s, 1); }
+}
+
 function syncPlayers(list, selfId) {
   const seen = new Set();
   for (const p of list) {
@@ -1991,6 +2313,7 @@ function syncMonsters(list) {
       e.kind = m.kind; e.quest = m.quest; e.weak = m.weak;
       e.tx = m.x; e.ty = m.y; e.tz = m.z; e.tyaw = m.yaw;
       e.group.position.set(m.x, m.y, m.z);
+      if (m.elite) { e.group.scale.multiplyScalar(1.22); e.elite = true; }
       // burning flame sprite
       const fl = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff8a3c, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }));
       fl.scale.set(2.4, 2.8, 1); fl.position.y = m.kind === 'thornback' ? 3.2 : 2.2; fl.visible = false;
@@ -1999,7 +2322,9 @@ function syncMonsters(list) {
       monsterEnts.set(m.id, e);
     }
     e.tx = m.x; e.ty = m.y; e.tz = m.z; e.tyaw = m.yaw;
-    e.netState = m.state; e.dead = m.dead; e.flashNow = m.flash; e.hpRatio = m.hp / m.maxHp;
+    e.netState = m.state === 'windup' && m.kind === 'knight' ? 'cast' : m.state;
+    e.rawState = m.state; e.dead = m.dead; e.flashNow = m.flash; e.hpRatio = m.hp / m.maxHp;
+    e.elite = !!m.elite; e.poisoned = m.poisoned; e.rooted = m.rooted;
     e.burning = m.burning;
     if (e.flame) e.flame.visible = m.burning && !m.dead;
   }
@@ -2098,6 +2423,30 @@ function makeNodeVisual(type) {
     for (const sx of [-0.34, 0.34]) box(0.1, 0.78, 1.04, ironM, sx, 0.38, 0, g);
     box(0.22, 0.3, 0.06, mat(0xd8a83c, 0.35, 0.85), 0, 0.62, 0.53, g);
     sph(0.05, mat(0x2e2c38, 0.5, 0.7), 0, 0.55, 0.57, g, 8, 6);
+  } else if (type === 'board') {
+    const postM = stdWood(0x6e4f30);
+    for (const sx of [-0.85, 0.85]) cyl(0.07, 0.09, 2.3, postM, sx, 1.15, 0, g, 7);
+    const panel = box(2.1, 1.25, 0.09, stdWood(0x9a7a52), 0, 1.55, 0, g);
+    panel.rotation.x = -0.08;
+    const roofB = box(2.4, 0.1, 0.55, stdWood(0x74563a), 0, 2.32, 0.08, g); roofB.rotation.x = 0.35;
+    const paperM = mat(0xf2e6c8, 0.9);
+    for (let i = 0; i < 3; i++) {
+      const slip = box(0.44, 0.58, 0.03, paperM, -0.55 + i * 0.55, 1.5 + (i === 1 ? 0.12 : 0), 0.09, g);
+      slip.rotation.z = (rand() - .5) * 0.16; slip.rotation.x = -0.08;
+      box(0.3, 0.045, 0.015, mat(0x8a6a44, 0.9), -0.55 + i * 0.55, 1.66 + (i === 1 ? 0.12 : 0), 0.11, g);
+    }
+    const pinM = mat(0xc02a1e, 0.4, 0.4);
+    for (let i = 0; i < 3; i++) sph(0.035, pinM, -0.55 + i * 0.55, 1.76 + (i === 1 ? 0.12 : 0), 0.12, g, 6, 5);
+  } else if (type === 'essence') {
+    const cm = mat(0xc49aff, 0.3, 0.2, 0x9a4aff, 2.2);
+    for (let i = 0; i < 3; i++) {
+      const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.34 - i * 0.07), cm);
+      c.scale.y = 1.6; c.position.set((i - 1) * 0.24, 0.5 + (i === 1 ? 0.18 : 0), (i % 2) * 0.16 - 0.08);
+      c.rotation.set(rand() * .5, rand() * 3, 0); c.castShadow = true; g.add(c);
+    }
+    const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xb47aff, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+    spr.scale.set(2.4, 2.4, 1); spr.position.y = 0.7; g.add(spr);
+    g.userData.spin = true;
   } else if (type === 'water') {
     // ring of shore rocks + reeds at the pond edge (water itself is the pond mesh)
     const rockM = texMat(stoneTex, 0x9a958a, 1, { flat: true });
@@ -2116,7 +2465,7 @@ function makeNodeVisual(type) {
   }
   return g;
 }
-const NODE_LABELS = { wood: '🪵 Gather wood', berry: '🫐 Gather berries', herb: '🌿 Gather glowherb', crystal: '💎 Gather aether crystal', questCrystal: '🔔 Recover Bell Crystal', metal: '⛏️ Mine iron ore', water: '💧 Drink from the pond', cache: '🧰 Search supply cache (guards may notice!)' };
+const NODE_LABELS = { wood: '🪵 Gather wood', berry: '🫐 Gather berries', herb: '🌿 Gather glowherb', crystal: '💎 Gather aether crystal', questCrystal: '🔔 Recover Bell Crystal', metal: '⛏️ Mine iron ore', water: '💧 Drink & fill waterskin', cache: '🧰 Search supply cache (guards may notice!)', board: '📜 Read the contract board', essence: '🔮 Gather Hollow Essence' };
 function syncNodes(list) {
   const seen = new Set();
   for (const n of list) {
@@ -2344,7 +2693,16 @@ function animateMonster(e, dt, t) {
       e.headG.rotation.x = st === 'attack' ? 0.12 + lunge * 0.42 : st === 'chase' ? 0.2 : Math.sin(t * 0.8 + e.animSeed) * 0.06;
       e.headG.rotation.y = Math.sin(t * 0.5 + e.animSeed * 2) * 0.08 * (1 - mb);
     }
-    if (e.jawG) e.jawG.rotation.x = lunge * 0.55 + (st === 'chase' ? 0.14 : 0) + Math.max(0, Math.sin(t * 0.7 + e.animSeed)) * 0.06;
+    if (e.rawState === 'windup') { // pawing the ground before slam/charge — readable danger
+      e.group.rotation.x = -0.06 + Math.sin(t * 9 + e.animSeed) * 0.02;
+      if (e.headG) { e.headG.position.y = 1.62; e.headG.position.z = 1.78; e.headG.rotation.x = 0.34; }
+      if (e.legs[0]) e.legs[0].rotation.x = -0.5 + Math.sin(t * 8) * 0.22;
+      if (e.legs[3]) e.legs[3].rotation.x = 0.45 + Math.cos(t * 8) * 0.22;
+    } else if (e.rawState === 'charging') {
+      e.group.rotation.x = 0.09;
+      if (e.headG) { e.headG.position.y = 1.72; e.headG.position.z = 2.25; }
+    }
+    if (e.jawG) e.jawG.rotation.x = lunge * 0.55 + (st === 'chase' ? 0.14 : 0) + (e.rawState === 'windup' ? 0.3 : 0) + Math.max(0, Math.sin(t * 0.7 + e.animSeed)) * 0.06;
     if (e.earL) e.earL.rotation.x = Math.sin(t * 1.3 + e.animSeed) * 0.09;
     if (e.earR) e.earR.rotation.x = Math.sin(t * 1.4 + e.animSeed + 2) * 0.09;
     if (e.tailSegs) e.tailSegs.forEach((seg, i) => { seg.rotation.y = Math.sin(t * 2.1 - i * 0.9 + e.animSeed) * (0.16 + i * 0.12) * (0.5 + mb * 0.8); });
@@ -2384,6 +2742,22 @@ function animateMonster(e, dt, t) {
   e.lastState = st;
 }
 const projTmp = new THREE.Vector3();
+function stepEntitiesPets(dt, t) {
+  const k = 1 - Math.exp(-11 * dt);
+  for (const e of petEnts.values()) {
+    const px = e.group.position.x, pz = e.group.position.z;
+    e.group.position.x += (e.tx - e.group.position.x) * k;
+    e.group.position.z += (e.tz - e.group.position.z) * k;
+    e.group.position.y += (e.ty - e.group.position.y) * k;
+    e.speedNow = Math.hypot(e.group.position.x - px, e.group.position.z - pz) / Math.max(dt, 0.001);
+    let dy = e.tyaw - e.group.rotation.y;
+    while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
+    e.group.rotation.y += dy * (1 - Math.exp(-10 * dt));
+    if (!e.downed) animatePet(e, dt, t); else animatePet(e, dt, t);
+    applyFlash(e, e.flashNow && !e.downed);
+    if (e.bar) { setHpBar(e.bar, e.hpRatio); e.bar.lookAt(camera.position); }
+  }
+}
 function stepEntities(dt, t) {
   const k = 1 - Math.exp(-11 * dt);
   for (const e of playerEnts.values()) {
@@ -2429,6 +2803,7 @@ function stepEntities(dt, t) {
     if (e.flame && e.flame.visible) { const f = 2.2 + Math.sin(t * 17 + e.animT) * 0.5; e.flame.scale.set(f, f * 1.2, 1); }
     if (e.bar) e.bar.lookAt(camera.position);
   }
+  stepEntitiesPets(dt, t);
   for (const e of guardEnts.values()) {
     const px = e.group.position.x, pz = e.group.position.z;
     e.group.position.x += (e.tx - e.group.position.x) * k;
@@ -2497,9 +2872,19 @@ let worldTime = 0.32;
 function applySky(dt, focusX, focusZ) {
   const P = dayParams(worldTime);
   skyUniforms.top.value.copy(P.top); skyUniforms.bot.value.copy(P.bot);
-  scene.fog.color.copy(P.fog);
-  const snowy = focusZ < -78;
-  scene.fog.density = P.fogD + (snowy ? 0.0035 : 0);
+  // ── regional atmosphere: snow north/frostmere, rain in vale & blackroot, haunted tints ──
+  const snowy = focusZ < -78 || (focusX > 110 && focusZ < -110) || heightAt(focusX, focusZ) > 13;
+  const dVale = Math.hypot(focusX + 185, focusZ - 175);
+  const dBlack = Math.hypot(focusX + 195, focusZ + 40);
+  const dHollow = Math.hypot(focusX + 170, focusZ + 185);
+  const rainy = dVale < 62 || dBlack < 56;
+  const fogTarget = cTmp1.copy(P.fog);
+  if (rainy) fogTarget.lerp(new THREE.Color(0x6d7f8c), 0.5);
+  if (dBlack < 56) fogTarget.lerp(new THREE.Color(0x42503f), 0.45);
+  if (dHollow < 58) fogTarget.lerp(new THREE.Color(0x565a72), 0.42);
+  scene.fog.color.lerp(fogTarget, 1 - Math.exp(-1.4 * dt));
+  scene.fog.density = P.fogD + (snowy ? 0.0035 : 0) + (rainy ? 0.0022 : 0) + (dBlack < 56 ? 0.0016 : 0);
+  rainPts.material.opacity = rainy ? 0.7 : 0;
   sun.color.copy(P.sun); sun.intensity = P.si;
   hemi.intensity = P.hi;
   renderer.toneMappingExposure = P.exp;
@@ -2556,14 +2941,21 @@ const ITEM_LABELS = [
   ['meat', '🍖 Raw Meat', '+12 hunger'], ['waterskin', '💧 Waterskin', '+55 thirst (B)'],
   ['wood', '🪵 Wood', 'crafting'], ['herb', '🌿 Glowherb', 'crafting'],
   ['crystal', '💎 Aether Crystal', 'crafting'], ['metal', '⛏️ Iron Ore', 'crafting/repair'],
-  ['hide', '🐂 Beast Hide', 'crafting'], ['essence', '🔮 Wraith Essence', 'Frost unlocks…'],
+  ['hide', '🐂 Beast Hide', 'crafting'], ['essence', '🔮 Hollow Essence', 'spell crafting'], ['antidote', '🌿 Antidote', 'clears poison/bleed'],
 ];
 const RECIPES = [
   { id: 'potion', name: '🧪 Healing Potion', cost: { herb: 1, crystal: 1 }, desc: 'Restores 50 HP (key 1)' },
   { id: 'tonic', name: '✨ Mana Tonic', cost: { herb: 1, berry: 1 }, desc: 'Restores 60 mana (key 4)' },
-  { idsc: 'Big hunger + HP (F)' },
+  { id: 'meal', name: '🍲 Cooked Meal', cost: { meat: 1, herb: 1 }, desc: 'Big hunger + HP (F)' },
   { id: 'cloak', name: '🥷 Disguise Cloak', cost: { hide: 2, herb: 1 }, desc: 'Guards recognise you far slower' },
+  { id: 'antidote', name: '🌿 Antidote', cost: { herb: 1, berry: 1 }, desc: 'Clears poison & bleeding' },
   { id: 'frost', name: '❄️ Learn: Frost Shard', cost: { crystal: 2, essence: 1 }, desc: 'Slows monsters; chilled take +25% damage (R)' },
+  { id: 'spear', name: '🔱 Learn: Ice Spear', cost: { crystal: 2, metal: 1 }, desc: 'Heavy piercing frost bolt (2)' },
+  { id: 'wave', name: '☄️ Learn: Flame Wave', cost: { crystal: 2, essence: 1 }, desc: 'Cone of fire around you (Z)' },
+  { id: 'chain', name: '🌩️ Learn: Chain Lightning', cost: { crystal: 3, essence: 1 }, desc: 'Arcs between 3 foes (3)' },
+  { id: 'shadow', name: '🌑 Learn: Shadow Bolt', cost: { essence: 2, herb: 1 }, desc: 'Poisons monsters over time (5)' },
+  { id: 'pulse', name: '💗 Learn: Healing Pulse', cost: { herb: 3, crystal: 1 }, desc: 'Heals & cleanses nearby allies (6)' },
+  { id: 'root', name: '🌿 Learn: Root Bind', cost: { herb: 2, essence: 1 }, desc: 'Nature roots monsters in place (7)' },
   { id: 'repair', name: '⚔️ Sharpen Blade', cost: { metal: 1, wood: 1 }, desc: 'Restore durability — needs campfire' },
 ];
 let lastInvKey = '';
@@ -2579,7 +2971,7 @@ function refreshInventory(self) {
     const can = Object.entries(r.cost).every(([k, v]) => (inv[k] || 0) >= v);
     const costStr = Object.entries(r.cost).map(([k, v]) => `${v}× ${k}`).join(' + ');
     let owned = '';
-    if (r.id === 'frost' && self.spells.includes('frost')) owned = ' · <b style="color:#7ad4ff">learned</b>';
+    if (['frost','spear','wave','chain','shadow','pulse','root'].includes(r.id) && self.spells.includes(r.id)) owned = ' · <b style="color:#7ad4ff">learned</b>';
     if (r.id === 'cloak' && self.disguise) owned = ' · <b style="color:#9fd8a8">worn</b>';
     return `<div class="craft-row"><div>${r.name}<span class="cost">${costStr} — ${r.desc}${owned}</span></div><button class="btn sm" data-craft="${r.id}" ${can ? '' : 'disabled'}>Craft</button></div>`;
   }).join('');
@@ -2609,8 +3001,8 @@ function compasArrow(dx, dz) {
 const mmCtx = $('minimap').getContext('2d');
 function drawMinimap(state) {
   if (!state) return;
-  const W = 150, S = W / 240;
-  const X = x => (x + 120) * S, Y = z => (z + 120) * S; // north (-z) at top
+  const W = 150, S = W / 560;
+  const X = x => (x + 280) * S, Y = z => (z + 280) * S; // north (-z) at top
   mmCtx.clearRect(0, 0, W, W);
   mmCtx.fillStyle = '#274434'; mmCtx.fillRect(0, 0, W, W);
   // zones
@@ -2622,6 +3014,12 @@ function drawMinimap(state) {
   zone(0, -100, 60, 'rgba(220,232,245,0.35)');
   zone(48, 54, 17, 'rgba(70,130,190,0.8)');
   zone(0, 82, 18, 'rgba(190,140,70,0.7)');
+  zone(185, -185, 52, 'rgba(225,238,250,0.85)');
+  zone(-185, 175, 54, 'rgba(52,86,70,0.9)');
+  zone(-195, -40, 54, 'rgba(28,44,30,0.92)');
+  zone(185, 165, 50, 'rgba(150,124,84,0.85)');
+  zone(-170, -185, 52, 'rgba(74,74,96,0.9)');
+  zone(0, -215, 54, 'rgba(160,146,118,0.9)');
   // roads
   mmCtx.strokeStyle = 'rgba(210,185,140,0.7)'; mmCtx.lineWidth = 1.6; mmCtx.beginPath();
   for (const r of ROADS) { mmCtx.moveTo(X(r[0][0]), Y(r[0][1])); mmCtx.lineTo(X(r[1][0]), Y(r[1][1])); }
@@ -2663,6 +3061,10 @@ function drawMinimap(state) {
 // ───────────────────────── networking ─────────────────────────
 let ws = null, joined = false, selfId = -1, latest = null, myColor = 0xe8643c;
 let camYaw = Math.PI, camPitch = -0.12, firstPerson = false, camDist = 6.5;
+let camSens = 1, camHeightAdj = 0;
+try { camSens = parseFloat(localStorage.getItem('emberfall.sens')) || 1; camHeightAdj = parseFloat(localStorage.getItem('emberfall.camH')) || 0; } catch (e) { /* settings optional */ }
+let lockId = null, aimBlend = 0, trauma = 0, fovKick = 0, camTransT = 0;
+const transFromPos = new THREE.Vector3(), transFromQuat = new THREE.Quaternion();
 let localPos = new THREE.Vector3(0, heightAt(0, 84), 84);
 let invOwnState = null;
 function connect(name, room) {
@@ -2699,6 +3101,7 @@ function connect(name, room) {
       syncGuards(msg.guards);
       syncNodes(msg.nodes);
       syncDrops(msg.drops);
+      syncPets(msg.pets || []);
       syncProjectiles(msg.projectiles);
       $('playerCount').textContent = msg.counts.players;
       for (const ev2 of msg.events) handleEvent(ev2);
@@ -2714,6 +3117,34 @@ function connect(name, room) {
 function sendAct(a, extra = {}) {
   if (ws && ws.readyState === 1 && joined) ws.send(JSON.stringify({ type: 'act', a, ...extra }));
 }
+const telegraphs = [];
+const teleGeo = new THREE.RingGeometry(0.86, 1, 44);
+const teleDiscGeo = new THREE.CircleGeometry(1, 44);
+function spawnTelegraph(ev) {
+  const col = ev.tele === 'charge' ? 0xff7a2a : ev.tele === 'slam' ? 0xff3c2a : 0xffd34d;
+  const grp = new THREE.Group();
+  const ring = new THREE.Mesh(teleGeo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false }));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.06;
+  const disc = new THREE.Mesh(teleDiscGeo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }));
+  disc.rotation.x = -Math.PI / 2; disc.position.y = 0.03;
+  grp.add(disc); grp.add(ring);
+  grp.position.set(ev.x, heightAt(ev.x, ev.z) + 0.12, ev.z);
+  scene.add(grp);
+  telegraphs.push({ grp, ring, disc, t: 0, dur: Math.max(0.3, ev.dur || 0.7), r: ev.r || 3 });
+}
+function updateTelegraphs(dt) {
+  for (let i = telegraphs.length - 1; i >= 0; i--) {
+    const tg = telegraphs[i]; tg.t += dt;
+    const f = clamp(tg.t / tg.dur, 0, 1);
+    const rr = tg.r * (1 - f * 0.72);
+    tg.ring.scale.set(rr, rr, 1);
+    tg.disc.scale.set(tg.r, tg.r, 1);
+    tg.disc.material.opacity = 0.1 + f * 0.3;
+    tg.ring.material.opacity = 0.95 - f * 0.2;
+    if (f >= 1) { scene.remove(tg.grp); tg.ring.material.dispose(); tg.disc.material.dispose(); telegraphs.splice(i, 1); }
+  }
+}
+let bossWatch = null;
 function handleEvent(ev) {
   const self = invOwnState;
   const distTo = (x, z) => Math.hypot(localPos.x - x, localPos.z - z);
@@ -2732,14 +3163,14 @@ function handleEvent(ev) {
       if (distTo(ev.x, ev.z) < 34) { if (ev.element === 'physical') audio.hitFlesh(); else audio.projHit(ev.element); }
       break; }
     case 'projHit': spawnBurst(ev.x, ev.y, ev.z, ELEMENT_COLORS[ev.element] || 0xffffff, 13, 3, 0.45, 0.14, -2); if (distTo(ev.x, ev.z) < 30) audio.projHit(ev.element); break;
-    case 'cast': spawnBurst(ev.x, ev.y, ev.z, ELEMENT_COLORS[ev.element] || 0xffffff, 12, 2.2, 0.4, 0.13, 1); if (distTo(ev.x, ev.z) < 32) audio.cast(ev.element); break;
+    case 'cast': spawnBurst(ev.x, ev.y, ev.z, ELEMENT_COLORS[ev.element] || 0xffffff, ev.big ? 30 : 12, ev.big ? 4 : 2.2, ev.big ? 0.7 : 0.4, 0.13, 1); if (distTo(ev.x, ev.z) < 32) audio.cast(ev.element); if (ev.big && distTo(ev.x, ev.z) < 26) trauma = Math.min(1, trauma + 0.14); break;
     case 'healFx': spawnBurst(ev.x, ev.y, ev.z, 0x7aff9a, 18, 1.6, 0.9, 0.14, 2.2); if (ev.playerId === selfId) audio.cast('heal'); break;
     case 'monsterDown':
       addFeed(`🏆 ${ev.name} defeated${ev.by ? ` by ${ev.by}` : ''}! Loot the remains.`, 'gold');
       audio.monsterDown(); break;
     case 'monsterAttack': if (distTo(ev.x, ev.z) < 36) audio.monsterAttack(); break;
     case 'guardDown': addFeed(`⚔️ A guard is down${ev.by ? ` (${ev.by})` : ''}. The Crown will not forget this.`, 'bad'); break;
-    case 'hurt': if (ev.playerId === selfId) { audio.hurt(); const v = $('vignette'); v.classList.add('hurt'); setTimeout(() => v.classList.remove('hurt'), 260); } break;
+    case 'hurt': if (ev.playerId === selfId) { audio.hurt(); trauma = Math.min(1, trauma + 0.38); const v = $('vignette'); v.classList.add('hurt'); setTimeout(() => v.classList.remove('hurt'), 260); } break;
     case 'wanted': if (ev.playerId === selfId) { addFeed(ev.text, 'bad'); audio.alert(); } break;
     case 'captured': if (ev.playerId === selfId) { const lost = Object.entries(ev.lost || {}).map(([k, v]) => `${v} ${k}`).join(', '); addFeed(`⛓️ Captured by the Crown! Taken to camp${lost ? ` — lost ${lost}` : ''}.`, 'bad'); audio.captured(); showLocation('CAPTURED BY THE CROWN'); } break;
     case 'downed': addFeed(`💀 ${ev.name} is down! Hold E beside them to revive.`, 'bad'); if (ev.playerId === selfId) audio.hurt(); break;
@@ -2747,6 +3178,28 @@ function handleEvent(ev) {
     case 'respawn': if (ev.playerId === selfId) addFeed('You wake at Emberfall Camp. The Bell is merciful — today.', 'good'); break;
     case 'swing': if (ev.playerId === selfId) audio.swing(); break;
     case 'gatherFx': spawnBurst(ev.x, ev.y, ev.z, ev.type === 'crystal' || ev.type === 'questCrystal' ? 0x7ad4ff : 0x9adf7a, 12, 2.4, 0.5, 0.13, -2); break;
+    case 'telegraph': spawnTelegraph(ev); if (distTo(ev.x, ev.z) < 26) audio.monsterAttack(); break;
+    case 'slam': {
+      spawnBurst(ev.x, ev.y + 0.6, ev.z, 0xcbb894, 22, 4.5, 0.5, 0.16, -3.2);
+      const dS = distTo(ev.x, ev.z);
+      if (dS < 22) { trauma = Math.min(1, trauma + 0.32); audio.monsterAttack(); }
+      break; }
+    case 'shake': if (distTo(ev.x, ev.z) < 22) trauma = Math.min(1, trauma + (ev.amt || 0.3)); break;
+    case 'warn': addFeed(ev.text, 'bad'); audio.alert(); trauma = Math.min(1, trauma + 0.18); break;
+    case 'trap': spawnBurst(ev.x, ev.y, ev.z, 0xffd34d, 16, 3, 0.6, 0.14, -3); if (distTo(ev.x, ev.z) < 14 && ev.playerId === undefined) audio.alert(); break;
+    case 'blink': spawnBurst(ev.x, ev.y, ev.z, 0xb47aff, 14, 2.2, 0.6, 0.2, 0.5); break;
+    case 'statusFx': if (ev.playerId === selfId) spawnBurst(ev.x, ev.y, ev.z, ev.status === 'bleed' ? 0xff3c3c : 0xb47aff, 7, 1.6, 0.5, 0.3, 0.6); break;
+    case 'discovered': if (ev.playerId === selfId) { showLocation('✦ ' + ev.name.toUpperCase()); addFeed(`✦ Discovered: ${ev.name} (+40 XP)`, 'gold'); audio.mission(); } break;
+    case 'dungeonCleared': addFeed(`⚔️ ${ev.name} CLEARED${ev.by ? ` by ${ev.by}` : ''}! The way deeper is open.`, 'gold'); showLocation('⚔ ' + ev.name.toUpperCase() + ' CLEARED'); audio.mission(); setTimeout(() => audio.mission(), 450); fovKick = 1; trauma = Math.min(1, trauma + 0.22); break;
+    case 'levelup': if (ev.playerId === selfId) { addFeed(`✦ LEVEL ${ev.level}! Your legend grows in Velhaven's shadow.`, 'gold'); audio.revive(); fovKick = Math.max(fovKick, 0.6); } break;
+    case 'contractDone': if (ev.playerId === selfId) { addFeed(ev.text, 'gold'); audio.mission(); } break;
+    case 'petBond': if (ev.playerId === selfId) { addFeed(`🐾 ${ev.name} the ${ev.kind} joins your road! ${ev.ability} (E muse)`, 'good'); audio.mission(); } break;
+    case 'petMode': if (ev.playerId === selfId) addFeed(`🐾 ${ev.name} — ${ev.mode === 'follow' ? 'following you' : ev.mode === 'stay' ? 'staying put' : 'fighting beside you'} (X to change)`, ''); break;
+    case 'petDown': addFeed(`🐾 ${ev.name} is down! ${ev.by ? ev.by + ', press' : 'Press'} Y near your warden to call them back.`, 'bad'); break;
+    case 'petBack': if (ev.playerId === selfId) { addFeed(`🐾 ${ev.name} is at your side again.`, 'good'); audio.revive(); } break;
+    case 'petHit': spawnBurst(ev.x, ev.y, ev.z, 0xffe9b8, 6, 2, 0.4, 0.12, -2); break;
+    case 'bossWake': addFeed(`⚠ ${ev.name} wakes!`, 'bad'); audio.alert(); fovKick = 1; trauma = Math.min(1, trauma + 0.2);
+      bossWatch = { name: ev.name, x: ev.x, z: ev.z, t: 10 }; break;
     case 'join': addFeed(`👋 ${ev.name} entered the world.`, ''); break;
     case 'leave': addFeed(`👋 ${ev.name} left Emberfall.`, ''); break;
   }
@@ -2764,6 +3217,35 @@ function updateHUD(state) {
   $('barWarm').parentElement.classList.toggle('low', s.warmth < 22);
   $('barDur').parentElement.classList.toggle('low', s.durability < 25);
   $('disguiseTag').classList.toggle('hidden', !s.disguise);
+  // statuses
+  $('stPoison').classList.toggle('hidden', !(s.poison > 0));
+  $('stBleed').classList.toggle('hidden', !(s.bleed > 0));
+  $('stExhaust').classList.toggle('hidden', !s.exhausted);
+  $('stHot').classList.toggle('hidden', !s.hotZone);
+  $('statusRow').classList.toggle('hidden', !(s.poison > 0 || s.bleed > 0 || s.exhausted || s.hotZone));
+  if (s.poison > 0) $('stPoison').textContent = `☠ Poisoned ${Math.ceil(s.poison)}s`;
+  if (s.bleed > 0) $('stBleed').textContent = `🩸 Bleeding ${Math.ceil(s.bleed)}s`;
+  $('lvlTag').textContent = `Lv ${s.level} · ✦ ${s.xp}/${s.xpNeed}`;
+  // contract tracker
+  if (s.contract) { $('contractTag').classList.remove('hidden'); $('contractTag').textContent = `📜 ${s.contract.title} — ${s.contract.have}/${s.contract.need}`; }
+  else $('contractTag').classList.add('hidden');
+  // dungeon gates (barred until cleared)
+  if (state.dungeons) for (const dg of DUNGEONS) {
+    const ge = dungeonGates[dg.id]; if (!ge) continue;
+    const cleared = !!state.dungeons.cleared[dg.id];
+    ge.group.visible = !cleared;
+  }
+  // boss bar while an elder is engaged
+  if (bossWatch) {
+    bossWatch.t -= 1 / 15;
+    const bm = state.monsters.find(m => !m.dead && m.name === bossWatch.name && Math.hypot(m.x - bossWatch.x, m.z - bossWatch.z) < 26);
+    if (bm && bossWatch.t > 0) {
+      $('bossBar').classList.remove('hidden');
+      $('bossName').textContent = '⚠ ' + bm.name.toUpperCase() + (bm.weak ? `  · weak to ${bm.weak}` : '');
+      $('barBoss').style.width = clamp((bm.hp / bm.maxHp) * 100, 0, 100) + '%';
+    } else { $('bossBar').classList.add('hidden'); if (!bm) bossWatch = null; }
+  }
+  if (!lockId) $('lockTag').classList.add('hidden');
   // wanted
   const showWanted = s.wanted > 0 || s.suspicion > 3;
   $('wantedBox').classList.toggle('hidden', !showWanted);
@@ -2778,7 +3260,13 @@ function updateHUD(state) {
   $('slotDrink').querySelector('.slot-n').textContent = s.inv.waterskin || 0;
   $('slotFrost').classList.toggle('locked', !s.spells.includes('frost'));
   $('slotBolt').classList.toggle('locked', !s.spells.includes('lightning'));
-  const cdMax = { slotFire: ['fire', 0.7], slotFrost: ['frost', 0.9], slotBolt: ['lightning', 2.4], slotHeal: ['heal', 4] };
+  $('slotWave').classList.toggle('locked', !s.spells.includes('wave'));
+  $('slotSpear').classList.toggle('locked', !s.spells.includes('spear'));
+  $('slotChain').classList.toggle('locked', !s.spells.includes('chain'));
+  $('slotShadow').classList.toggle('locked', !s.spells.includes('shadow'));
+  $('slotPulse').classList.toggle('locked', !s.spells.includes('pulse'));
+  $('slotRoot').classList.toggle('locked', !s.spells.includes('root'));
+  const cdMax = { slotFire: ['fire', 0.7], slotFrost: ['frost', 0.9], slotBolt: ['lightning', 2.4], slotHeal: ['heal', 4], slotWave: ['wave', 6], slotSpear: ['spear', 1.2], slotChain: ['chain', 5], slotShadow: ['shadow', 1.5], slotPulse: ['pulse', 9], slotRoot: ['root', 7] };
   for (const [id, [spell, max]] of Object.entries(cdMax)) {
     const el = $(id).querySelector('.slot-cd');
     el.style.height = clamp(((s.cds[spell] || 0) / max) * 100, 0, 100) + '%';
@@ -2830,8 +3318,8 @@ document.addEventListener('pointerlockchange', () => {
 });
 document.addEventListener('mousemove', e => {
   if (!locked) return;
-  camYaw -= e.movementX * 0.0022;
-  camPitch = clamp(camPitch - e.movementY * 0.0022, -1.35, 1.35);
+  camYaw -= e.movementX * 0.0022 * camSens;
+  camPitch = clamp(camPitch - e.movementY * 0.0022 * camSens, -1.35, 1.35);
 });
 canvas.addEventListener('mousedown', e => {
   if (!joined || !locked) return;
@@ -2843,14 +3331,14 @@ document.addEventListener('mouseup', e => { if (e.button === 2) mouseRight = fal
 canvas.addEventListener('mousedown', e => { if (!locked && joined && e.button === 0) { dragging = true; dragLook = true; lastMX = e.clientX; lastMY = e.clientY; } });
 document.addEventListener('mousemove', e => {
   if (dragging && !locked) {
-    camYaw -= (e.clientX - lastMX) * 0.005;
-    camPitch = clamp(camPitch - (e.clientY - lastMY) * 0.005, -1.35, 1.35);
+    camYaw -= (e.clientX - lastMX) * 0.005 * camSens;
+    camPitch = clamp(camPitch - (e.clientY - lastMY) * 0.005 * camSens, -1.35, 1.35);
     lastMX = e.clientX; lastMY = e.clientY;
   }
 });
 document.addEventListener('mouseup', () => { dragging = false; });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
-document.addEventListener('wheel', e => { if (locked && !firstPerson) camDist = clamp(camDist + Math.sign(e.deltaY) * 0.7, 3, 10.5); }, { passive: true });
+document.addEventListener('wheel', e => { if (locked && !firstPerson) camDist = clamp(camDist + Math.sign(e.deltaY) * (aimBlend > 0.5 ? 0.25 : 0.7), 2.6, 11); }, { passive: true });
 function selfInv() { return invOwnState?.inv || {}; }
 document.addEventListener('keydown', e => {
   if (e.code === 'Tab') e.preventDefault();
@@ -2858,6 +3346,8 @@ document.addEventListener('keydown', e => {
   if (!joined || e.repeat) return;
   const c = e.code;
   if (c === 'KeyV') {
+    transFromPos.copy(camera.position); transFromQuat.copy(camera.quaternion); camTransT = 1;
+    if (!firstPerson) camSmooth.copy(camera.position); // glide out of first-person
     firstPerson = !firstPerson;
     fpRig.visible = firstPerson;
     const le = playerEnts.get(selfId);
@@ -2869,6 +3359,17 @@ document.addEventListener('keydown', e => {
   } else if (c === 'KeyQ') { sendAct('heal'); fpCast = 1; }
   else if (c === 'KeyR') { sendAct('frost'); fpCast = 1; }
   else if (c === 'KeyT') { sendAct('lightning'); fpCast = 1; }
+  else if (c === 'KeyG') { toggleLock(); }
+  else if (c === 'KeyX') { sendAct('petCycle'); }
+  else if (c === 'KeyY') { sendAct('petCall'); }
+  else if (c === 'KeyZ') { sendAct('wave'); fpCast = 1; }
+  else if (c === 'Digit2') { sendAct('spear'); fpCast = 1; }
+  else if (c === 'Digit3') { sendAct('chain'); fpCast = 1; }
+  else if (c === 'Digit5') { sendAct('shadow'); fpCast = 1; }
+  else if (c === 'Digit6') { sendAct('pulse'); fpCast = 1; }
+  else if (c === 'Digit7') { sendAct('root'); fpCast = 1; }
+  else if (c === 'BracketLeft') { camHeightAdj = clamp(camHeightAdj - 0.25, -1, 2.5); persistCamSettings(); }
+  else if (c === 'BracketRight') { camHeightAdj = clamp(camHeightAdj + 0.25, -1, 2.5); persistCamSettings(); }
   else if (c === 'Digit1') { sendAct('use', { item: 'potion' }); }
   else if (c === 'Digit4') { sendAct('use', { item: 'tonic' }); }
   else if (c === 'KeyF') {
@@ -2905,6 +3406,11 @@ function computePrompt() {
   if (nearDownedAlly()) return { k: 'E · HOLD', text: 'Revive your companion' };
   if (latest.mission.stage === 4 && Math.hypot(localPos.x + 12, localPos.z + 40) < 7) return { k: 'E', text: 'Ring the Bell Shard 🔔' };
   for (const n of latest.notes) if (Math.hypot(localPos.x - n.x, localPos.z - n.z) < 4.5) return { k: 'E', text: 'Read · listen' };
+  if (latest.pets) for (const pt of latest.pets) {
+    if (!pt.ownerId && !pt.downed && Math.hypot(localPos.x - pt.x, localPos.z - pt.z) < 4.5)
+      return { k: 'E', text: `Offer food — tame the wild ${pt.kind}` };
+    if (pt.ownerId === selfId && pt.downed) return { k: 'Y', text: `${pt.name || 'Companion'} is down — call them (Y)` };
+  }
   let best = null, bd = 4.4;
   for (const n of latest.nodes) {
     if (!n.available) continue;
@@ -2936,6 +3442,48 @@ function stepInput(dt) {
   }
 }
 const camSmooth = new THREE.Vector3(0, 4, 90);
+function dampAngle(a, b, lambda, dt) {
+  let d = b - a;
+  while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
+  return a + d * (1 - Math.exp(-lambda * dt));
+}
+function camBlocked(x, y, z, cleared) {
+  if (y < heightAt(x, z) + 0.55) return true;
+  for (const b of BUILDINGS) {
+    const cap = b.kind === 'pillar' ? 4.6 : b.kind === 'dungeonWall' ? 4.4 : 8.6;
+    if (x > b.minX - 0.3 && x < b.maxX + 0.3 && z > b.minZ - 0.3 && z < b.maxZ + 0.3 && y < heightAt(b.x, b.z) + cap) return true;
+  }
+  if (cleared) for (const dg of DUNGEONS) {
+    if (cleared[dg.id]) continue;
+    const gt = dg.gate;
+    if (x > gt.x - gt.w / 2 - 0.3 && x < gt.x + gt.w / 2 + 0.3 && z > gt.z - gt.d / 2 - 0.3 && z < gt.z + gt.d / 2 + 0.3 && y < heightAt(gt.x, gt.z) + 4.2) return true;
+  }
+  return false;
+}
+function toggleLock() {
+  if (lockId !== null) { lockId = null; addFeed('◎ Lock-on released', ''); audio.uiClick(); return; }
+  if (!latest) return;
+  let best = null, bd = 34;
+  for (const m of latest.monsters) {
+    if (m.dead) continue;
+    const d = Math.hypot(m.x - localPos.x, m.z - localPos.z);
+    if (d < bd) { bd = d; best = m; }
+  }
+  if (best) {
+    lockId = best.id;
+    addFeed(`◎ Locked onto ${best.name}${best.elite ? ' — ELDER' : ''} (G to release)`, 'gold');
+    audio.uiClick();
+  } else showHint('No monster in range to lock onto.');
+}
+function persistCamSettings() {
+  try { localStorage.setItem('emberfall.sens', String(camSens)); localStorage.setItem('emberfall.camH', String(camHeightAdj)); } catch (e) { /* optional */ }
+  const sv = $('sensVal'), cv = $('camHVal');
+  if (sv) sv.textContent = camSens.toFixed(1) + '×';
+  if (cv) cv.textContent = camHeightAdj.toFixed(2).replace(/\.?0+$/, '') + 'm';
+  const sr = $('sensRange'), cr = $('camHRange');
+  if (sr) sr.value = camSens; if (cr) cr.value = camHeightAdj;
+}
+const lockVec = new THREE.Vector3();
 function stepCamera(dt, t) {
   if (!joined) {
     // cinematic attract orbit over camp
@@ -2953,12 +3501,29 @@ function stepCamera(dt, t) {
     localPos.z += (selfEnt.tz - localPos.z) * k;
     localPos.y = heightAt(localPos.x, localPos.z);
   }
+  // ── lock-on: keep the quarry framed; break at range or death ──
+  let lockEnt = null;
+  if (lockId !== null) {
+    const lm = latest?.monsters.find(m => m.id === lockId);
+    const le = monsterEnts.get(lockId);
+    if (!lm || lm.dead || !le || Math.hypot(le.tx - localPos.x, le.tz - localPos.z) > 44) lockId = null;
+    else lockEnt = le;
+  }
+  if (lockEnt) {
+    camYaw = dampAngle(camYaw, Math.atan2(lockEnt.tx - localPos.x, lockEnt.tz - localPos.z), 7, dt);
+    camPitch = dampF(camPitch, -0.03, 5, dt);
+  }
   const moving = keys.has('KeyW') || keys.has('KeyA') || keys.has('KeyS') || keys.has('KeyD');
   if (moving) headBob += dt * (keys.has('ShiftLeft') ? 11 : 7.5);
   const bobY = Math.sin(headBob) * 0.045 * (moving ? 1 : 0.25);
+  trauma = Math.max(0, trauma - dt * 1.7);
+  fovKick = dampF(fovKick, 0, 3.2, dt);
+  aimBlend = dampF(aimBlend, (mouseRight && !firstPerson) ? 1 : 0, 11, dt);
+  const sprinting = moving && (keys.has('ShiftLeft') || keys.has('ShiftRight'));
   if (firstPerson) {
-    if (Math.abs(camera.fov - 62) > 0.05) { camera.fov = dampF(camera.fov, 62, 8, dt); camera.updateProjectionMatrix(); }
-    const eye = new THREE.Vector3(localPos.x, localPos.y + 1.62 + bobY, localPos.z);
+    const targetFov = 62 + fovKick * 8;
+    if (Math.abs(camera.fov - targetFov) > 0.05) { camera.fov = dampF(camera.fov, targetFov, 8, dt); camera.updateProjectionMatrix(); }
+    const eye = new THREE.Vector3(localPos.x, Math.max(localPos.y + 1.62 + bobY + camHeightAdj * 0.25, heightAt(localPos.x, localPos.z) + 0.45), localPos.z);
     camera.position.copy(eye);
     camera.rotation.order = 'YXZ';
     camera.rotation.y = camYaw + Math.PI;
@@ -2990,27 +3555,73 @@ function stepCamera(dt, t) {
   } else {
     const cp = Math.cos(camPitch), sp = Math.sin(camPitch);
     const back = new THREE.Vector3(Math.sin(camYaw) * cp, -sp, Math.cos(camYaw) * cp);
+    const right = new THREE.Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw));
     const crouchDip = keys.has('KeyC') ? 0.5 : 0;
-    const desired = new THREE.Vector3(
-      localPos.x + back.x * camDist,
-      Math.max(localPos.y + 1.7 - crouchDip + back.y * camDist + Math.sin(camPitch) * 0, heightAt(localPos.x + back.x * camDist, localPos.z + back.z * camDist) + 0.7),
-      localPos.z + back.z * camDist
+    const distEff = lerp(camDist, 3.3, aimBlend);
+    const pivot = new THREE.Vector3(
+      localPos.x + right.x * aimBlend * 0.85,
+      localPos.y + 1.72 + camHeightAdj - crouchDip,
+      localPos.z + right.z * aimBlend * 0.85
     );
-    desired.y = Math.max(desired.y, localPos.y + 1.1);
+    const desired = pivot.clone().addScaledVector(back, distEff);
+    // ── analytic collision: march from the shoulder outward, stop before walls/terrain ──
+    const dirV = desired.clone().sub(pivot);
+    const len = dirV.length();
+    const steps = Math.max(1, Math.ceil(len / 0.4));
+    let frac = 1;
+    const cleared = latest?.dungeons?.cleared;
+    for (let i = 1; i <= steps; i++) {
+      const p = pivot.clone().addScaledVector(dirV, i / steps);
+      if (camBlocked(p.x, p.y, p.z, cleared)) { frac = Math.max(0.12, (i - 1) / steps); break; }
+    }
+    desired.copy(pivot).addScaledVector(dirV, frac);
+    desired.y = Math.max(desired.y, heightAt(desired.x, desired.z) + 0.55, localPos.y + 0.9 + camHeightAdj * 0.4);
+    if (camSmooth.distanceTo(desired) > 34) camSmooth.copy(desired); // respawn/teleport snap
     const k = 1 - Math.exp(-14 * dt);
     camSmooth.lerp(desired, k);
     camera.position.copy(camSmooth);
-    const look = new THREE.Vector3(localPos.x + Math.sin(camYaw) * 2.2 * Math.cos(camPitch), localPos.y + 1.75 + Math.sin(camPitch) * 4.5, localPos.z + Math.cos(camYaw) * 2.2 * Math.cos(camPitch));
+    const look = new THREE.Vector3(
+      localPos.x + Math.sin(camYaw) * 2.2 * cp + right.x * aimBlend * 0.9,
+      localPos.y + 1.75 + camHeightAdj * 0.5 + Math.sin(camPitch) * 4.5,
+      localPos.z + Math.cos(camYaw) * 2.2 * cp + right.z * aimBlend * 0.9
+    );
+    if (lockEnt) look.lerp(lockVec.set(lockEnt.tx, lockEnt.ty + 1.7, lockEnt.tz), 0.78);
     camera.lookAt(look);
     camera.rotation.z += Math.sin(headBob * 0.5) * 0.004 * (moving ? 1 : 0);
-    const targetFov = (moving && (keys.has('ShiftLeft') || keys.has('ShiftRight'))) ? 68 : 62;
-    if (Math.abs(camera.fov - targetFov) > 0.05) { camera.fov = dampF(camera.fov, targetFov, 5, dt); camera.updateProjectionMatrix(); }
+    const targetFov = (sprinting ? 68 : 62) - aimBlend * 7 + fovKick * 9;
+    if (Math.abs(camera.fov - targetFov) > 0.05) { camera.fov = dampF(camera.fov, targetFov, 6, dt); camera.updateProjectionMatrix(); }
   }
+  // trauma shake (decaying, quadratic falloff)
+  if (trauma > 0.02) {
+    const s = trauma * trauma;
+    camera.position.x += (Math.random() - 0.5) * 0.55 * s;
+    camera.position.y += (Math.random() - 0.5) * 0.4 * s;
+    camera.rotation.z += (Math.random() - 0.5) * 0.055 * s;
+  }
+  // smooth first ⇄ third person transition
+  if (camTransT > 0) {
+    camTransT = Math.max(0, camTransT - dt / 0.38);
+    const f = 1 - camTransT, e = f * f * (3 - 2 * f);
+    const fp2 = camera.position.clone(), fq2 = camera.quaternion.clone();
+    camera.position.lerpVectors(transFromPos, fp2, ease01(e));
+    camera.quaternion.slerpQuaternions(transFromQuat, fq2, ease01(e));
+  }
+  // lock-on reticle follows the quarry on screen
+  const lt = $('lockTag');
+  if (lockEnt && lt) {
+    lockVec.set(lockEnt.tx, lockEnt.ty + 2.3, lockEnt.tz).project(camera);
+    if (lockVec.z > -1 && lockVec.z < 1) {
+      lt.classList.remove('hidden');
+      lt.style.left = ((lockVec.x * 0.5 + 0.5) * innerWidth) + 'px';
+      lt.style.top = ((-lockVec.y * 0.5 + 0.5) * innerHeight) + 'px';
+    } else lt.classList.add('hidden');
+  } else if (lt) lt.classList.add('hidden');
   if (selfEnt) {
     selfEnt.group.visible = !firstPerson;
     if (!firstPerson) selfEnt.group.rotation.y += 0; // yaw handled in stepEntities via net yaw
   }
 }
+function ease01(x) { return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2; }
 
 // ───────────────────────── pause / quality / lobby wiring ─────────────────────────
 function applyQuality(q) {
@@ -3021,6 +3632,11 @@ function applyQuality(q) {
   onResize();
 }
 $('qualitySel').addEventListener('change', e => applyQuality(e.target.value));
+if ($('sensRange')) {
+  $('sensRange').addEventListener('input', e => { camSens = +e.target.value; persistCamSettings(); });
+  $('camHRange').addEventListener('input', e => { camHeightAdj = +e.target.value; persistCamSettings(); });
+  persistCamSettings();
+}
 function onResize() {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
@@ -3045,10 +3661,10 @@ $('joinBtn').addEventListener('click', () => startPlay($('roomInput').value.trim
 // stages fixed-camera tableaux of the actual game models for visual QA / before-after evidence.
 const SHOWCASE = (() => {
   const params = new URLSearchParams(location.search);
-  const NAMES = { player: 1, hero: 1, thornback: 2, beast: 2, knight: 3, wraith: 4, ghost: 4, camp: 5, forest: 6, woods: 6, ashwick: 7, village: 7, velhaven: 8, town: 8, combat: 9, battle: 9, firstperson: 10, fp: 10 };
+  const NAMES = { player: 1, hero: 1, thornback: 2, beast: 2, knight: 3, wraith: 4, ghost: 4, camp: 5, forest: 6, woods: 6, ashwick: 7, village: 7, velhaven: 8, town: 8, combat: 9, battle: 9, firstperson: 10, fp: 10, frostmere: 11, vale: 12, sunken: 12, crypt: 13, dungeon: 13, den: 14, pet: 15, companion: 15, fox: 15, blackroot: 16, ancient: 17, highlands: 18 };
   let shot = null;
   const raw = params.get('shot') || params.get('showcase');
-  if (raw !== null) { const n = parseInt(raw, 10); shot = (Number.isFinite(n) && n >= 1 && n <= 10) ? n : (NAMES[String(raw).toLowerCase()] || 1); }
+  if (raw !== null) { const n = parseInt(raw, 10); shot = (Number.isFinite(n) && n >= 1 && n <= 18) ? n : (NAMES[String(raw).toLowerCase()] || 1); }
   if (shot === null) return { on: false };
   const style = document.createElement('style');
   style.textContent = 'body > *:not(#game) { display: none !important; }';
@@ -3133,6 +3749,54 @@ const SHOWCASE = (() => {
       combatFx = { boltMesh, boltGlow, x: kx, y: gy + 2.4, z: kz, timer: 0 };
       setCam(kx + 6.5, gy + 2.0, kz + 9.5, kx - 0.8, gy + 1.7, kz + 0.8);
       break; }
+    case 11: { // Frostmere — frozen reach cabins & pines
+      heroAt(183, -179, 2.6, 'idle');
+      const gy = heightAt(185, -185);
+      setCam(166, gy + 3.2, -163, 187, gy + 1.8, -183);
+      break; }
+    case 12: { // Sunken Vale — mire-stalker thornback by the swamp pools
+      thornAt(-180, 168, 0.8, 'chase');
+      heroAt(-176, 172, -2.4, 'cast');
+      const gy = heightAt(-185, 175);
+      setCam(-166, gy + 3.1, 154, -182, gy + 1.9, 170);
+      break; }
+    case 13: { // Bell Crypt entrance — barred boss gate
+      heroAt(1.5, -181, Math.PI, 'idle');
+      knightAt(-7, -203, 0.5, 'attack');
+      const gy = heightAt(0, -190);
+      setCam(6.5, gy + 2.6, -177, -2, gy + 1.8, -198);
+      break; }
+    case 14: { // Bell Crypt interior — Elder Knight boss tableau
+      knightAt(-6, -203, 2.4, 'attack');
+      heroAt(5, -195, -0.7, 'cast');
+      const gy = heightAt(0, -197);
+      setCam(9, gy + 2.8, -187, -6, gy + 2.0, -203);
+      break; }
+    case 15: { // companions — tamed fox & wolf at camp
+      heroAt(0, 82, 0.4, 'idle');
+      const fox = ent(makeAnimal('fox'), 1.7, 83.3, -0.5, 'walk', { speed: 0.4 }); fox.isPet = true; fox.kind = 'fox';
+      const wolf = ent(makeAnimal('wolf'), -2, 80.4, 0.9, 'walk', { speed: 0.8 }); wolf.isPet = true; wolf.kind = 'wolf';
+      const gy = heightAt(0, 82);
+      setCam(2.8, gy + 1.5, 86.6, -0.2, gy + 1.0, 82.2);
+      break; }
+    case 16: { // Blackroot & the Hollow Den boss
+      thornAt(-200, -47, 0.9, 'attack');
+      heroAt(-191, -37, -2.2, 'cast');
+      const gy = heightAt(-195, -42);
+      setCam(-183, gy + 2.9, -29, -199, gy + 2.0, -46);
+      break; }
+    case 17: { // Ancient Kingdom ruins — wraith guardian over the broken hall
+      wraithAt(6, -211, -0.4, 'cast', 0.5);
+      heroAt(-3, -207, 0.2, 'cast');
+      const gy = heightAt(0, -215);
+      setCam(11, gy + 3.0, -195, -1, gy + 2.6, -216);
+      break; }
+    case 18: { // Forgotten Highlands — beast country
+      thornAt(178, 158, 2.2, 'chase');
+      heroAt(186, 166, -2.0, 'cast');
+      const gy = heightAt(185, 165);
+      setCam(197, gy + 3.6, 149, 181, gy + 2.0, 161);
+      break; }
     case 10: { // first-person: arm + staff frame the knight down the camp road
       knightAt(-4, 68, 2.9, 'idle');
       heroAt(6.5, 76, -0.6, 'idle');
@@ -3165,7 +3829,8 @@ function stepShowcase(dt, t) {
   for (const e of SHOWCASE.staged) {
     if (!e.netState) e.netState = 'idle';
     if (e.netState === 'attack') { e.atkPhase = ((t * 0.85 + (e.animSeed || 0)) % 1); e.lastState = 'attack'; }
-    if (e.kind === 'thornback' || e.kind === 'wraith') animateMonster(e, dt, t);
+    if (e.isPet) animatePet(e, dt, t);
+    else if (e.kind === 'thornback' || e.kind === 'wraith') animateMonster(e, dt, t);
     else animateHumanoid(e, dt, t);
     if (e.bar) e.bar.visible = false;
   }
@@ -3226,11 +3891,20 @@ function animate() {
   stepEntities(dt, t);
   stepBursts(dt);
   stepWindAssets(dt, t);
-  const fx = joined ? localPos.x : 0, fz = joined ? localPos.z : 82;
+  const fx = SHOWCASE.on ? SHOWCASE.camLook.x : (joined ? localPos.x : 0), fz = SHOWCASE.on ? SHOWCASE.camLook.z : (joined ? localPos.z : 82);
   const fy = joined ? localPos.y : heightAt(0, 82);
   stepAmbient(fireflies, dt, fx, fy + 2, fz, -0.24, 0.6);
   stepAmbient(pollen, dt, fx, fy + 2, fz, 0.14, 0.9);
   stepAmbient(snowPts, dt, fx, fy + 8, fz, 2.6, 1.6);
+  stepAmbient(rainPts, dt, fx, fy + 9, fz, 15, 0.8);
+  updateTelegraphs(dt);
+  for (const gid in dungeonGates) {
+    const ge = dungeonGates[gid]; if (!ge.group.visible) continue;
+    const ss = 1 + Math.sin(t * 3.1) * 0.13;
+    ge.seal.scale.set(ss, ss, 1);
+    ge.seal.material.opacity = 0.62 + Math.sin(t * 2.3) * 0.28;
+    ge.sealGlow.material.opacity = 0.4 + Math.sin(t * 2.3 + 1) * 0.14;
+  }
   applySky(dt, fx, fz);
   // campfire flicker + flames
   campfireLight.intensity = 2.1 + Math.sin(t * 11) * 0.35 + Math.sin(t * 23.7) * 0.22;

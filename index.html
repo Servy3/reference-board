@@ -29,7 +29,8 @@
     <div class="title-controls">
       <span><b>WASD</b> move</span><span><b>Mouse</b> look</span><span><b>LMB</b> melee</span><span><b>RMB</b> fireball</span>
       <span><b>E</b> gather / interact</span><span><b>V</b> 1st ⇄ 3rd person</span><span><b>Shift</b> sprint</span><span><b>C</b> crouch</span>
-      <span><b>Q</b> heal</span><span><b>R</b> frost</span><span><b>T</b> lightning</span><span><b>I</b> inventory &amp; crafting</span>
+      <span><b>Q</b> heal</span><span><b>R</b> frost</span><span><b>T</b> lightning</span><span><b>Z</b> flame wave</span><span><b>2/3/5</b> spear · chain · shadow</span><span><b>6/7</b> pulse · root</span>
+      <span><b>G</b> lock-on</span><span><b>X</b> pet mode</span><span><b>Y</b> call pet</span><span><b>I</b> inventory &amp; crafting</span>
     </div>
     <p class="title-foot">An original stylised animated-fantasy world · Three.js prototype · sound on recommended 🔊</p>
   </div>
@@ -52,6 +53,12 @@
       <div class="mini-bar" title="Blade durability — repair at a campfire"><span>⚔️</span><div class="bar sm"><div id="barDur" class="fill"></div></div></div>
     </div>
     <div id="disguiseTag" class="hidden">🥷 Disguise active</div>
+    <div id="statusRow" class="hidden">
+      <span id="stPoison" class="status-chip poison hidden">☠ Poisoned</span>
+      <span id="stBleed" class="status-chip bleed hidden">🩸 Bleeding</span>
+      <span id="stExhaust" class="status-chip exhaust hidden">🥵 Exhausted</span>
+      <span id="stHot" class="status-chip hot hidden">🌡 Heat</span>
+    </div>
   </div>
 
   <!-- top-right: wanted + minimap + room -->
@@ -62,6 +69,7 @@
     </div>
     <canvas id="minimap" width="150" height="150"></canvas>
     <div id="roomTag">ROOM ── · 👥 <span id="playerCount">1</span>/5</div>
+    <div id="lvlTag">Lv 1 · ✦ 0/120</div>
   </div>
 
   <!-- top-left mission -->
@@ -69,7 +77,10 @@
     <div class="mission-title">⟡ WHAT THE BELL BROKE</div>
     <div id="missionText">Arriving in Emberfall…</div>
     <div id="compassHint" class="dim"></div>
+    <div id="contractTag" class="hidden"></div>
   </div>
+  <div id="bossBar" class="hidden"><div id="bossName"></div><div class="bar boss"><div id="barBoss" class="fill"></div></div></div>
+  <div id="lockTag" class="hidden">◎</div>
 
   <!-- bottom-center prompt + hotbar -->
   <div id="prompt" class="hidden"></div>
@@ -79,6 +90,12 @@
     <div class="slot spell locked" id="slotFrost"><span class="slot-icon">❄️</span><span class="slot-key">R</span><span class="slot-cd"></span></div>
     <div class="slot spell locked" id="slotBolt"><span class="slot-icon">⚡</span><span class="slot-key">T</span><span class="slot-cd"></span></div>
     <div class="slot spell" id="slotHeal"><span class="slot-icon">💚</span><span class="slot-key">Q</span><span class="slot-cd"></span></div>
+    <div class="slot spell mini locked" id="slotWave"><span class="slot-icon">☄️</span><span class="slot-key">Z</span><span class="slot-cd"></span></div>
+    <div class="slot spell mini locked" id="slotSpear"><span class="slot-icon">🔱</span><span class="slot-key">2</span><span class="slot-cd"></span></div>
+    <div class="slot spell mini locked" id="slotChain"><span class="slot-icon">🌩️</span><span class="slot-key">3</span><span class="slot-cd"></span></div>
+    <div class="slot spell mini locked" id="slotShadow"><span class="slot-icon">🌑</span><span class="slot-key">5</span><span class="slot-cd"></span></div>
+    <div class="slot spell mini locked" id="slotPulse"><span class="slot-icon">💗</span><span class="slot-key">6</span><span class="slot-cd"></span></div>
+    <div class="slot spell mini locked" id="slotRoot"><span class="slot-icon">🌿</span><span class="slot-key">7</span><span class="slot-cd"></span></div>
     <div class="slot item" id="slotPotion"><span class="slot-icon">🧪</span><span class="slot-key">1</span><span class="slot-n">0</span></div>
     <div class="slot item" id="slotFood"><span class="slot-icon">🍖</span><span class="slot-key">F</span><span class="slot-n">0</span></div>
     <div class="slot item" id="slotDrink"><span class="slot-icon">💧</span><span class="slot-key">B</span><span class="slot-n">0</span></div>
@@ -108,6 +125,7 @@
         <button data-use="tonic" class="btn sm">✨ Mana tonic (4)</button>
         <button data-use="meal" class="btn sm">🍲 Eat meal</button>
         <button data-use="waterskin" class="btn sm">💧 Drink (B)</button>
+        <button data-use="antidote" class="btn sm">🌿 Antidote</button>
       </div>
     </div>
     <div>
@@ -126,10 +144,13 @@
     <select id="qualitySel"><option value="high">High — cinematic</option><option value="medium" selected>Medium</option><option value="low">Low — performance</option></select>
   </label>
   <label class="pause-row"><input type="checkbox" id="muteChk"/> Mute audio (M)</label>
+  <label class="pause-row">Mouse sensitivity <input type="range" id="sensRange" min="0.4" max="2.2" step="0.1" value="1"/> <span id="sensVal" class="dim">1.0×</span></label>
+  <label class="pause-row">Camera height <input type="range" id="camHRange" min="-1" max="2.5" step="0.25" value="0"/> <span id="camHVal" class="dim">0m</span></label>
   <div class="pause-controls">
     <b>WASD</b> move · <b>Mouse</b> look · <b>LMB</b> melee · <b>RMB</b> 🔥 fireball · <b>Q</b> 💚 heal · <b>R</b> ❄️ frost · <b>T</b> ⚡ lightning<br/>
     <b>E</b> gather / talk / revive (hold) · <b>F</b> eat · <b>B</b> drink · <b>1</b> potion · <b>4</b> tonic<br/>
-    <b>Shift</b> sprint · <b>C</b> crouch (stealth) · <b>V</b> first ⇄ third person · <b>Wheel</b> camera zoom · <b>I</b> satchel · <b>Esc</b> pause
+    <b>Shift</b> sprint · <b>C</b> crouch (stealth) · <b>V</b> first ⇄ third person · <b>Wheel</b> camera zoom · <b>G</b> lock-on · <b>X</b> pet mode · <b>Y</b> call pet · <b>I</b> satchel · <b>Esc</b> pause<br/>
+    <b>Z</b> ☄️ flame wave · <b>2</b> 🔱 ice spear · <b>3</b> 🌩️ chain lightning · <b>5</b> 🌑 shadow bolt · <b>6</b> 💗 healing pulse · <b>7</b> 🌿 root bind — learn them by crafting in the Satchel (I).
   </div>
   <div class="btn-row">
     <button id="resumeBtn" class="btn btn-primary">▶ Return to the world</button>

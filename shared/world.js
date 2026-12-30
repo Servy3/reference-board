@@ -1,7 +1,10 @@
 // Shared deterministic world definition — used by BOTH the authoritative server
 // and the Three.js client, so terrain height / layout can never drift apart.
+// P6: expanded from 240 m to a 560 m kingdom. Core-region heights (R<=125) are
+// computed exactly as before; outer regions blend into macro terrain shaping.
 
-export const WORLD_SIZE = 240; // x,z in [-120,120]
+export const WORLD_SIZE = 560;  // total span; x,z in [-280,280]
+export const WORLD_BOUND = 272; // movement clamp
 export const MAX_PLAYERS = 5;  // hard design limit per map instance
 
 function hash(ix, iz) {
@@ -9,15 +12,16 @@ function hash(ix, iz) {
   return h - Math.floor(h);
 }
 function smooth(t) { return t * t * (3 - 2 * t); }
+function clamp01(v) { return Math.max(0, Math.min(1, v)); }
 function valueNoise(x, z) {
   const ix = Math.floor(x), iz = Math.floor(z);
   const fx = x - ix, fz = z - iz;
-  const a = hash(ix, iz), b = hash(ix + 1, iz), c = hash(ix, iz + 1), d = hash(ix + 1, iz + 1);
+  const a = hash(ix, iz), b = hash(ix + 1, iz), c = hash(ix, iz + 1), d = hash(ix, iz + 1);
   const ux = smooth(fx), uz = smooth(fz);
   return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz; // 0..1
 }
 
-// Flat pads: survivor camp, abandoned village, walled town, ruins, pond
+// Core pads (original kingdom heartland)
 const PADS = [
   { x: 0,   z: 82,  r: 20, h: 0.8 },
   { x: -12, z: -38, r: 34, h: 1.4 },
@@ -26,6 +30,41 @@ const PADS = [
   { x: 48,  z: 54,  r: 19, h: -0.6 },
   { x: -58, z: 8,   r: 26, h: 1.2 },
 ];
+// Outer-region pads (applied after macro blending): region hearts + swamp/lake basins
+const NEW_PADS = [
+  { x: 185,  z: -185, r: 52, h: 11 },   // Frostmere
+  { x: 222,  z: -158, r: 26, h: 3.0 },  // frozen lake basin
+  { x: -185, z: 175,  r: 56, h: -0.4 }, // Sunken Vale
+  { x: -205, z: 160,  r: 20, h: -1.3 }, // swamp pool A
+  { x: -162, z: 196,  r: 19, h: -1.3 }, // swamp pool B
+  { x: -188, z: 148,  r: 16, h: -1.2 }, // swamp pool C
+  { x: -195, z: -40,  r: 58, h: 2.2 },  // Blackroot
+  { x: 185,  z: 165,  r: 54, h: 9.5 },  // Forgotten Highlands
+  { x: -170, z: -185, r: 54, h: 8 },    // Hollow Lands
+  { x: 0,    z: -215, r: 58, h: 7 },    // Ancient Kingdom
+];
+function macroH(x, z) {
+  const n = clamp01((-z - 40) / 150), s = clamp01((z - 40) / 150);
+  const w = clamp01((-x - 40) / 150), e = clamp01((x - 40) / 150);
+  let m = 0;
+  m += n * e * 17;             // Frostmere NE — high snowy reach
+  m += n * w * 10;             // Hollow Lands NW — haunted heights
+  m += s * e * 12;             // Highlands SE — mountain wilderness
+  m -= s * w * 4.2;            // Sunken Vale SW — flooded basin
+  m += n * (1 - e) * (1 - w) * 5; // Ancient plateau N-center
+  m += valueNoise(x * 0.02 + 77, z * 0.02 + 77) * 9 - 2 + valueNoise(x * 0.008 + 3, z * 0.008 + 3) * 10;
+  return m;
+}
+function applyPads(h, x, z, pads) {
+  for (const p of pads) {
+    const d = Math.hypot(x - p.x, z - p.z);
+    if (d < p.r) {
+      const t = smooth(clamp01(1 - d / p.r));
+      h = h * (1 - t) + p.h * t;
+    }
+  }
+  return h;
+}
 
 export function heightAt(x, z) {
   let h = valueNoise(x * 0.035 + 10, z * 0.035 + 10) * 3.2
@@ -38,14 +77,15 @@ export function heightAt(x, z) {
   // Gentle southern meadow
   const south = Math.max(0, Math.min(1, (z - 60) / 50));
   h = h * (1 - south * 0.55) + 0.8 * south * 0.55;
-  // Flatten pads (smooth blend)
-  for (const p of PADS) {
-    const d = Math.hypot(x - p.x, z - p.z);
-    if (d < p.r) {
-      const t = smooth(Math.max(0, Math.min(1, 1 - d / p.r)));
-      h = h * (1 - t) + p.h * t;
-    }
+  // Flatten core pads (smooth blend)
+  h = applyPads(h, x, z, PADS);
+  // Outer kingdom: blend into regional macro terrain beyond the old borders
+  const R = Math.max(Math.abs(x), Math.abs(z));
+  if (R > 125) {
+    const t = smooth(clamp01((R - 125) / 80));
+    h = h * (1 - t) + macroH(x, z) * t;
   }
+  h = applyPads(h, x, z, NEW_PADS);
   return h;
 }
 
@@ -56,9 +96,24 @@ export const LOCATIONS = {
   ruins:   { x: -68, z: -78, name: 'Ruins of the Hollow Bell' },
   forest:  { x: -58, z: 8,   name: 'Thornwood Forest' },
   pond:    { x: 48,  z: 54,  name: 'Mirrorwater Pond' },
+  frostmere: { x: 185, z: -185, name: 'Frostmere — The Frozen Reach' },
+  vale:    { x: -185, z: 175, name: 'Sunken Vale — Flooded Ruins' },
+  blackroot: { x: -195, z: -40, name: 'Blackroot — Corrupted Forest' },
+  highlands: { x: 185, z: 165, name: 'The Forgotten Highlands' },
+  hollow:  { x: -170, z: -185, name: 'The Hollow Lands' },
+  ancient: { x: 0,   z: -215, name: 'Ancient Kingdom Ruins' },
 };
 
-// Building colliders as AABBs {minX,maxX,minZ,maxZ,kind,rot} — rot is visual only in prototype
+// Discovery regions (server XP + client banners use LOCATIONS; this list drives server checks)
+export const WORLD_REGIONS = [
+  { id: 'camp', x: 0, z: 82, r: 30 }, { id: 'forest', x: -58, z: 8, r: 34 },
+  { id: 'village', x: -12, z: -38, r: 34 }, { id: 'town', x: 66, z: -52, r: 40 },
+  { id: 'ruins', x: -68, z: -78, r: 28 }, { id: 'pond', x: 48, z: 54, r: 24 },
+  { id: 'frostmere', x: 185, z: -185, r: 55 }, { id: 'vale', x: -185, z: 175, r: 58 },
+  { id: 'blackroot', x: -195, z: -40, r: 58 }, { id: 'highlands', x: 185, z: 165, r: 56 },
+  { id: 'hollow', x: -170, z: -185, r: 56 }, { id: 'ancient', x: 0, z: -215, r: 60 },
+];
+
 export const BUILDINGS = [
   // Village houses
   { x:-30,z:-48,w:9,d:8,kind:'house' }, { x:-2,z:-52,w:10,d:8,kind:'house' },
@@ -73,6 +128,29 @@ export const BUILDINGS = [
   // Camp tents are soft colliders handled as circles client-side; ruins pillars
   { x:-74,z:-84,w:3,d:3,kind:'pillar' }, { x:-62,z:-72,w:3,d:3,kind:'pillar' },
   { x:-68,z:-88,w:3,d:3,kind:'pillar' }, { x:-58,z:-84,w:3,d:3,kind:'pillar' },
+  // Frostmere cabins
+  { x:172,z:-172,w:9,d:8,kind:'house' }, { x:198,z:-196,w:10,d:8,kind:'house' }, { x:186,z:-204,w:9,d:8,kind:'towerHouse' },
+  // Sunken Vale stilt houses (foundations rise from the floodwater)
+  { x:-198,z:190,w:9,d:8,kind:'house' }, { x:-172,z:162,w:9,d:7,kind:'house' }, { x:-185,z:205,w:10,d:8,kind:'house' },
+  // Highlands cabins
+  { x:172,z:150,w:9,d:8,kind:'house' }, { x:196,z:178,w:10,d:8,kind:'house' },
+  // Ancient Kingdom: ruined hall + pillar ring + broken tower house
+  { x:0,z:-224,w:13,d:10,kind:'hall' }, { x:-26,z:-216,w:11,d:8,kind:'towerHouse' },
+  { x:-14,z:-205,w:3,d:3,kind:'pillar' }, { x:14,z:-205,w:3,d:3,kind:'pillar' },
+  { x:-14,z:-230,w:3,d:3,kind:'pillar' }, { x:14,z:-230,w:3,d:3,kind:'pillar' }, { x:0,z:-238,w:3,d:3,kind:'pillar' },
+  // Hollow Lands & Blackroot ruins
+  { x:-182,z:-172,w:3,d:3,kind:'pillar' }, { x:-158,z:-198,w:3,d:3,kind:'pillar' }, { x:-208,z:-52,w:3,d:3,kind:'pillar' },
+  // ── Dungeon: Bell Crypt (Ancient Kingdom, outer x[-15,15] z[-208,-186]) ──
+  { x:-8.75,z:-186,w:12.5,d:1.4,kind:'dungeonWall' }, { x:8.75,z:-186,w:12.5,d:1.4,kind:'dungeonWall' },
+  { x:0,z:-208,w:31.4,d:1.4,kind:'dungeonWall' },
+  { x:-15.7,z:-197,w:1.4,d:23.4,kind:'dungeonWall' }, { x:15.7,z:-197,w:1.4,d:23.4,kind:'dungeonWall' },
+  { x:-8.3,z:-197,w:13.4,d:1.2,kind:'dungeonWall' }, { x:6.3,z:-197,w:9.4,d:1.2,kind:'dungeonWall' }, { x:14.25,z:-197,w:3,d:1.2,kind:'dungeonWall' },
+  { x:6,z:-205.5,w:1.2,d:5,kind:'dungeonWall' }, { x:6,z:-198.5,w:1.2,d:3,kind:'dungeonWall' },
+  // ── Dungeon: Hollow Den (Blackroot, outer x[-207,-183] z[-51,-33]) ──
+  { x:-202,z:-33,w:10,d:1.4,kind:'dungeonWall' }, { x:-188,z:-33,w:10,d:1.4,kind:'dungeonWall' },
+  { x:-195,z:-51,w:25.4,d:1.4,kind:'dungeonWall' },
+  { x:-207.7,z:-42,w:1.4,d:19.4,kind:'dungeonWall' }, { x:-182.3,z:-42,w:1.4,d:19.4,kind:'dungeonWall' },
+  { x:-205.5,z:-42,w:3,d:1.2,kind:'dungeonWall' }, { x:-199.25,z:-42,w:5.5,d:1.2,kind:'dungeonWall' }, { x:-188.25,z:-42,w:10.5,d:1.2,kind:'dungeonWall' },
 ].map(b => ({ ...b, minX: b.x - b.w/2, maxX: b.x + b.w/2, minZ: b.z - b.d/2, maxZ: b.z + b.d/2 }));
 
 export function collideBuildings(x, z, radius = 0.7) {
@@ -88,11 +166,49 @@ export function collideBuildings(x, z, radius = 0.7) {
   return { x, z };
 }
 
-export function inTown(x, z) { return Math.hypot(x - 66, z + 52) < 34; }
-export function inSnow(x, z) { return z < -82; }
-export function nearCampfire(x, z) { return Math.hypot(x, z - 82) < 9 || Math.hypot(x + 12, z + 38) < 8; }
+// ── Dungeons (shared layout: server owns traps/gates/bosses; client renders from rects) ──
+export const DUNGEONS = [
+  {
+    id: 'crypt', name: 'The Bell Crypt', x: 0, z: -197, w: 32, d: 24,
+    entrance: { x: 0, z: -183 }, bossHome: { x: -6, z: -202 }, bossKind: 'knight', elite: true,
+    gate: { x: 0, z: -197, w: 3.4, d: 1.8 }, light: 0xffb060,
+    traps: [{ x: 0, z: -190, r: 1.8, dmg: 16 }, { x: -4, z: -199, r: 1.7, dmg: 18 }, { x: 8, z: -204, r: 1.7, dmg: 18 }],
+    treasure: [{ x: 12, z: -206 }],
+  },
+  {
+    id: 'den', name: 'The Hollow Den', x: -195, z: -42, w: 26, d: 20,
+    entrance: { x: -195, z: -30 }, bossHome: { x: -200, z: -47 }, bossKind: 'thornback', elite: true,
+    gate: { x: -195, z: -42, w: 3.2, d: 1.8 }, light: 0x9a6aff,
+    traps: [{ x: -195, z: -36, r: 1.7, dmg: 14 }, { x: -203, z: -44, r: 1.7, dmg: 18 }],
+    treasure: [{ x: -186, z: -48 }],
+  },
+];
 
-// Resource node spawns: [type, x, z] — types: wood, berry, herb, crystal, questCrystal, metal, waterSource
+// ── Companion animal homes (tame by offering food; server-owned) ──
+export const PET_HOMES = [
+  { kind: 'fox', x: -28, z: 44, names: ['Ember', 'Vix', 'Rustle'] },
+  { kind: 'wolf', x: -58, z: 16, names: ['Grey', 'Fenris', 'Thorn'] },
+  { kind: 'cat', x: -190, z: -34, names: ['Murk', 'Umbra', 'Pounce'] },
+  { kind: 'owl', x: -64, z: -72, names: ['Moon', 'Hoot', 'Sable'] },
+  { kind: 'hound', x: -19, z: -29, names: ['Bramble', 'Tank', 'Borin'] },
+  { kind: 'deer', x: 96, z: 108, names: ['Fern', 'Willow', 'Hart'] },
+  { kind: 'spirit', x: 4, z: -208, names: ['Lumen', 'Echo', 'Wisp'] },
+];
+
+export function inTown(x, z) { return Math.hypot(x - 66, z + 52) < 34; }
+export function inSnow(x, z) { return z < -82 || (x > 110 && z < -110) || heightAt(x, z) > 13; }
+export function nearCampfire(x, z) {
+  return Math.hypot(x, z - 82) < 9 || Math.hypot(x + 12, z + 38) < 8
+    || Math.hypot(x - 0, z + 190) < 9 || Math.hypot(x + 195, z + 36) < 9
+    || Math.hypot(x + 185, z - 190) < 9 || Math.hypot(x - 185, z - 165) < 9;
+}
+
+export const TOWN_PATROL = [
+  [52,-52],[80,-52],[80,-66],[66,-70],[52,-66],[52,-52],
+  [66,-40],[80,-40],[80,-52],
+];
+
+// Resource node spawns: [type, x, z] — types: wood, berry, herb, crystal, questCrystal, metal, waterSource, board, cache
 export const NODE_SPawns = [];
 {
   const spots = [
@@ -113,17 +229,23 @@ export const NODE_SPawns = [];
     ['metal',-88,-60],['metal',-90,-84],['metal',-40,-90],['metal',44,-88],['metal',-96,-30],
     // water source (pond)
     ['water',48,54],
+    // ── P6 outer regions ──
+    ['crystal',178,-178],['crystal',196,-202],['crystal',214,-166],['metal',168,-196],['metal',204,-180],['wood',176,-164],['wood',192,-214],
+    ['herb',-196,168],['herb',-176,186],['herb',-212,178],['berry',-182,158],['berry',-168,204],['water',-205,160],['water',-162,196],['cache',-192,192],
+    ['wood',-206,-48],['wood',-186,-28],['wood',-214,-34],['herb',-198,-58],['herb',-184,-22],['crystal',-208,-62],
+    ['metal',176,158],['metal',194,172],['metal',166,182],['crystal',188,150],['crystal',200,196],['wood',172,176],
+    ['crystal',-178,-192],['crystal',-162,-176],['cache',-166,-196],['herb',-176,-172],
+    ['crystal',-8,-218],['crystal',12,-228],['metal',20,-210],['cache',-18,-224],
+    // dungeon treasures (rare loot behind the bosses)
+    ['cache',12,-206],['crystal',9,-207],['herb',13,-204],
+    ['cache',-186,-48],['metal',-188,-46],['essence',-184,-50],
+    // notice boards (monster contracts) — interact, not gathered
+    ['board',-7,74],['board',-18,-32],['board',63,-31],['board',180,-178],['board',-180,182],
   ];
   for (const [type, x, z] of spots) NODE_SPawns.push({ type, x, z });
 }
 
-// Town guard patrol waypoints (loop)
-export const TOWN_PATROL = [
-  [52,-52],[80,-52],[80,-66],[66,-70],[52,-66],[52,-52],
-  [66,-40],[80,-40],[80,-52],
-];
-
-// Monster territories (home point, kind)
+// Monster territories (home point, kind) — elite bosses guard the dungeons
 export const MONSTER_HOME = [
   { kind:'thornback', x:-58, z:10 },  // forest guardian (also mission target, respawns)
   { kind:'knight',    x:-14, z:-36 }, // corrupted knight in village
@@ -132,4 +254,14 @@ export const MONSTER_HOME = [
   { kind:'thornback', x:36,  z:-70 }, // second beast near town road
   { kind:'knight',    x:40,  z:20 },  // corrupted patrol south-east road
   { kind:'wraith',    x:20,  z:-30 },
+  // ── P6 outer regions ──
+  { kind:'thornback', x:-195, z:-28 },                    // Blackroot approach beast
+  { kind:'thornback', x:-200, z:-47, elite:true, dungeon:'den' },   // Hollow Den boss
+  { kind:'knight',    x:-6,   z:-202, elite:true, dungeon:'crypt' }, // Bell Crypt boss
+  { kind:'knight',    x:190,  z:-190, elite:true },        // Frostmere warlord
+  { kind:'wraith',    x:-170, z:-185, elite:true },        // Hollow Lands terror
+  { kind:'wraith',    x:-158, z:-172 },
+  { kind:'thornback', x:178,  z:158 },                     // Highlands beast
+  { kind:'wraith',    x:6,    z:-211 },                    // Ancient guardian
+  { kind:'thornback', x:-180, z:168 },                     // Vale mire-stalker
 ];

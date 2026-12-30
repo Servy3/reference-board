@@ -54,7 +54,7 @@ room.hurtPlayer(p2, 999, 'thornback');
 assert(p2.downed === true, 'lethal monster damage downs (not kills) in co-op');
 p.x = p2.x + 1; p.z = p2.z; p.reviveHold = true; p.input = { mx: 0, mz: 0, sprint: false };
 for (let i = 0; i < 340 && p2.downed; i++) room.step(0.05);
-assert(p2.downed === false && p2.hp === 45, 'teammate revive succeeds');
+assert(p2.downed === false && p2.hp >= 45, 'teammate revive succeeds (revived at 45 HP, campfire rest may tick it up)');
 
 console.log('UNIT TESTS PASSED ✅');
 process.exit(0);
