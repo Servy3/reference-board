@@ -3,6 +3,8 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { heightAt, inTown, LOCATIONS, BUILDINGS, DUNGEONS } from '../shared/world.js';
 import { AudioEngine } from './audio.js';
 
@@ -744,8 +746,82 @@ function tuftGeo() {
   }
   return mergeGeometries(nonIdx(geos), false);
 }
+const glbCache = new Map();
+const gltfLoader = new GLTFLoader();
+// ── GLB scene/static placement (P8 environment/dungeon upgrades) ──
+const glbSceneCache = new Map();
+async function loadGLBScene(url) {
+  if (!glbSceneCache.has(url)) {
+    glbSceneCache.set(url, loadGLB(url).then(gltf => {
+      const m = gltf.scene;
+      prepRigMaterials(m, {});
+      m.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      return m;
+    }).catch(() => null));
+  }
+  return glbSceneCache.get(url);
+}
+async function glbInto(group, url, pos, rotY, scale, lift = 0) {
+  const src = await loadGLBScene(url);
+  if (!src) return;
+  const m = SkeletonUtils.clone(src);
+  m.position.set(pos.x, (pos.y ?? pos.ground ?? 0) + lift, pos.z);
+  m.rotation.y = rotY;
+  m.scale.setScalar(scale);
+  group.add(m);
+}
+function placeGLB(parent, src, box, x, z, rotY, k) {
+  const m = SkeletonUtils.clone(src);
+  m.scale.setScalar(k);
+  m.rotation.y = rotY;
+  const cos = Math.cos(rotY), sin = Math.sin(rotY);
+  m.position.set(x - (box.cx * cos + box.cz * sin) * k, heightAt(x, z) - box.cy * k, z - (-box.cx * sin + box.cz * cos) * k);
+  parent.add(m);
+  return m;
+}
+function gltfBox(url) {
+  return loadGLBScene(url).then(m => {
+    if (!m) return null;
+    const wb = new THREE.Box3().setFromObject(m);
+    const c = wb.getCenter(new THREE.Vector3()), sz = wb.getSize(new THREE.Vector3());
+    return { cx: c.x, cy: c.y, cz: c.z, w: sz.x, h: sz.y, d: sz.z };
+  });
+}
+const ASSET_READY = (() => {
+  let resolve; const p = new Promise(r => resolve = r);
+  return { p, resolve };
+})();
 {
   const spots = treeSpots();
+  // P8: Quaternius trees (birch/pine by biome) via run-time clones; colliders unchanged
+  (async () => {
+    const treeDefs = spots.map(sp => ({ sp, rot: rand() * 6.28, s: 0.9 + rand() * 0.5 }));
+    const byUrl = new Map();
+    for (const td of treeDefs) {
+      const { x, z, pine } = td.sp;
+      const snowy = z < -72 || heightAt(x, z) > 7.5;                       // Frostmere / high ground
+      const blackroot = Math.hypot(x + 195, z + 40) < 55;                  // Blackroot dead woods
+      const url = blackroot ? '/models/nature/BirchTree_Dead_1.glb'
+        : snowy ? (pine ? '/models/nature/PineTree_Snow_1.glb' : '/models/nature/BirchTree_Snow_1.glb')
+        : pine ? '/models/nature/PineTree_1.glb'
+        : (Math.abs(Math.sin(x * 12.9898 + z * 78.233)) > 0.5 ? '/models/nature/BirchTree_1.glb' : '/models/nature/BirchTree_2.glb');
+      if (!byUrl.has(url)) byUrl.set(url, []);
+      byUrl.get(url).push(td);
+    }
+    let placedTrees = 0;
+    for (const [url, list] of byUrl) {
+      const [src, box] = await Promise.all([loadGLBScene(url), gltfBox(url)]);
+      if (!src || !box) continue;
+      const hNeed = 7.7;
+      const base = hNeed / Math.max(0.1, box.h);
+      for (const td of list) {
+        placeGLB(scene, src, box, td.sp.x, td.sp.z, td.rot, base * td.s);
+      }
+      window.__glbLoaded += list.length;
+      placedTrees += list.length;
+    }
+    if (placedTrees >= treeDefs.length * 0.5) (window.__treeIMs || []).forEach(m => { m.visible = false; });
+  })();
   for (const t of spots) treeColliders.push({ x: t.x, z: t.z, r: 0.62 * t.s });
   const leafy = spots.filter(t => !t.pine), pines = spots.filter(t => t.pine);
   const barkM = stdBark();
@@ -788,6 +864,7 @@ function tuftGeo() {
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
     scene.add(im);
   }
+  window.__treeIMs = [skelA, skelB, canopyIM, pineIM];
   // rocks — faceted sculpted boulders
   const rockPts = scatter(240, () => { const x = rand() * 520 - 260, z = rand() * 520 - 260; if (Math.hypot(x, z - 82) < 13) return null; return { x, z, s: 0.35 + rand() * 1.6, rot: rand() * 6.28 }; });
   const rockIM = new THREE.InstancedMesh(blobGeo(0.85, 1, 0.3, 3.3, 0.35), texMat(stoneTex, 0xb5b0a6, 1, { flat: true, bump: 0.5 }), rockPts.length);
@@ -799,6 +876,22 @@ function tuftGeo() {
     rockIM.setColorAt(i, cTmp.setRGB(0.85 + rand() * 0.3, 0.85 + rand() * 0.28, 0.85 + rand() * 0.3));
   });
   rockIM.castShadow = true; rockIM.receiveShadow = true; scene.add(rockIM);
+  (async () => {
+    const urls = ['/models/nature/Rock_1.glb', '/models/nature/Rock_2.glb', '/models/nature/Rock_3.glb'];
+    const loaded = [];
+    for (const u of urls) { const cb = await gltfBox(u); if (cb) loaded.push([u, cb]); }
+    if (!loaded.length) return;
+    for (const rp of rockPts) {
+      const [u, cb] = loaded[(rand() * loaded.length) | 0];
+      const src = await loadGLBScene(u);
+      if (!src) continue;
+      const k = (0.9 + rp.s * 0.5) / Math.max(0.1, cb.h);
+      placeGLB(scene, src, cb, rp.x, rp.z, rp.rot, k);
+    }
+    rockIM.visible = false;
+    window.__glbLoaded += rockPts.length;
+    ASSET_READY.resolve();
+  })();
   // grass tufts with wind sway (onBeforeCompile bend by instance phase)
   const grassMat = new THREE.MeshStandardMaterial({ map: leafTex, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 1 });
   grassMat.envMapIntensity = 0.25;
@@ -1134,11 +1227,11 @@ function makeDungeonGate(dg) {
 }
 
 for (const b of BUILDINGS) {
-  if (b.kind === 'house') makeHouse(b, { dark: b.z < -20 && b.x < 30, stone: b.x > 40 });
-  else if (b.kind === 'towerHouse') makeHouse(b, { h: 5.2, roof: 0x61779c });
-  else if (b.kind === 'hall') makeHouse(b, { h: 5.4, stone: true, roof: 0x8a3a46 });
-  else if (b.kind === 'market') makeHouse(b, { h: 3.2, roof: 0xb45a34 });
-  else if (b.kind === 'dungeonWall') makeDungeonWall(b);
+  if (b.kind === 'house') b._group = makeHouse(b, { dark: b.z < -20 && b.x < 30, stone: b.x > 40 });
+  else if (b.kind === 'towerHouse') b._group = makeHouse(b, { h: 5.2, roof: 0x61779c });
+  else if (b.kind === 'hall') b._group = makeHouse(b, { h: 5.4, stone: true, roof: 0x8a3a46 });
+  else if (b.kind === 'market') b._group = makeHouse(b, { h: 3.2, roof: 0xb45a34 });
+  else if (b.kind === 'dungeonWall') b._group = makeDungeonWall(b);
   else if (b.kind === 'pillar') {
     const g = new THREE.Group(); g.position.set(b.x, heightAt(b.x, b.z), b.z); g.rotation.y = rand() * 6.28;
     const sm = stdStone(1, 2, 0xa39a8a);
@@ -1154,6 +1247,7 @@ for (const b of BUILDINGS) {
       const cm = mat(0x6fe8dc, 0.25, 0.3, 0x2a9a94, 1.8);
       for (let i = 0; i < 3; i++) { const cr = new THREE.Mesh(new THREE.OctahedronGeometry(0.34), cm); cr.position.set(1.3 + (rand() - .5), 0.35 + i * 0.22, 1.2 + (rand() - .5)); cr.scale.y = 1.7; cr.rotation.set(rand(), rand(), rand()); cr.castShadow = true; g.add(cr); }
     }
+    b._group = g;
     scene.add(g);
   }
 }
@@ -1219,15 +1313,92 @@ const bellCrystal = (() => {
     iv.scale.set(1, 1.4, 0.35);
   }
   // the Bell Shard crystal at its base (mission finale interact point) on a pedestal
-  cyl(0.55, 0.7, 0.9, stoneTrim, 0, 1.15, 4.3, g, 8);
+  const bellPed = cyl(0.55, 0.7, 0.9, stoneTrim, 0, 1.15, 4.3, g, 8); bellPed.name = 'p8keepPed';
   const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.55), mat(0xffd98a, 0.25, 0.4, 0xffb33c, 2.2));
   shard.scale.y = 1.5;
-  shard.position.set(0, 1.5, 4.3); shard.castShadow = true; g.add(shard);
+  shard.name = 'p8keepShard'; shard.position.set(0, 1.5, 4.3); shard.castShadow = true; g.add(shard);
   const shardGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: lampGlowTex, color: 0xffc46a, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
-  shardGlow.scale.set(3.2, 3.2, 1); shardGlow.position.set(0, 2.1, 4.3); g.add(shardGlow);
+  shardGlow.name = 'p8keepGlow'; shardGlow.scale.set(3.2, 3.2, 1); shardGlow.position.set(0, 2.1, 4.3); g.add(shardGlow);
+  window.__bellGroup = g;
   scene.add(g);
   return shard;
 })();
+// ── P8 village/dungeon GLB dressing (procedural hidden only on GLB success) ──
+(async () => {
+  const HOUSE_MAP = {
+    house: ['House_1', 'House_2', 'House_3', 'House_4'],
+    towerHouse: ['Inn', 'House_2'],
+    hall: ['Inn'],
+    market: ['House_4'],
+  };
+  const HOUSE_H = { house: 5.4, towerHouse: 7.0, hall: 7.2, market: 5.2 };
+  let hi = 0;
+  for (const b of BUILDINGS) {
+    if (b.kind === 'dungeonWall') {
+      const url = '/models/dungeon/wall.glb';
+      const [src, box] = await Promise.all([loadGLBScene(url), gltfBox(url)]);
+      if (!src || !box) continue;
+      const alongX = b.w >= b.d, len = alongX ? b.w : b.d;
+      const k = 4 / Math.max(0.1, box.h);
+      const n = Math.max(1, Math.ceil(len / (box.w * k * 0.96)));
+      for (let i = 0; i < n; i++) {
+        const off = -len / 2 + (i + 0.5) * (len / n);
+        placeGLB(scene, src, box, alongX ? b.x + off : b.x, alongX ? b.z : b.z + off, alongX ? 0 : Math.PI / 2, k);
+      }
+      if (b._group) b._group.visible = false;
+      window.__glbLoaded++;
+      continue;
+    }
+    if (b.kind === 'pillar') {
+      const url = '/models/dungeon/pillar_decorated.glb';
+      const [src, box] = await Promise.all([loadGLBScene(url), gltfBox(url)]);
+      if (!src || !box) continue;
+      const k = 3.6 / Math.max(0.1, box.h);
+      placeGLB(scene, src, box, b.x, b.z, rand() * 6.28, k);
+      if (b._group) b._group.visible = false;
+      window.__glbLoaded++;
+      continue;
+    }
+    const names = HOUSE_MAP[b.kind];
+    if (!names) continue;
+    const url = `/models/village/${names[(hi++) % names.length]}.glb`;
+    const [src, box] = await Promise.all([loadGLBScene(url), gltfBox(url)]);
+    if (!src || !box) continue;
+    const k = HOUSE_H[b.kind] / Math.max(0.1, box.h);
+    const rotY = Math.PI + (b._group ? b._group.rotation.y : 0);
+    placeGLB(scene, src, box, b.x, b.z, rotY, k);
+    if (b._group) b._group.visible = false;
+    window.__glbLoaded++;
+  }
+  // Bell Tower landmark (shard + pedestal + glow stay: finale interact visual)
+  {
+    const url = '/models/village/Bell_Tower.glb';
+    const [src, box] = await Promise.all([loadGLBScene(url), gltfBox(url)]);
+    if (src && box) {
+      const k = 13.5 / Math.max(0.1, box.h);
+      placeGLB(scene, src, box, -12, -40, Math.PI, k);
+      const bg = window.__bellGroup;
+      if (bg) for (const c of bg.children) if (!c.name.startsWith('p8keep')) c.visible = false;
+      window.__glbLoaded++;
+    }
+  }
+  // Dungeon dressing: torches at entrances, golden chest at boss lairs
+  for (const dg of DUNGEONS) {
+    const [tsrc, tbox] = await Promise.all([loadGLBScene('/models/dungeon/torch.glb'), gltfBox('/models/dungeon/torch.glb')]);
+    if (tsrc && tbox) {
+      const k = 1.5 / Math.max(0.1, tbox.h);
+      for (const sx of [-1, 1]) placeGLB(scene, tsrc, tbox, dg.entrance.x + sx * 3.0, dg.entrance.z + 0.5, sx * 0.4, k);
+    }
+    const [csrc, cbox] = await Promise.all([loadGLBScene('/models/dungeon/chest_gold.glb'), gltfBox('/models/dungeon/chest_gold.glb')]);
+    if (csrc && cbox) {
+      const k = 1.1 / Math.max(0.1, cbox.h);
+      placeGLB(scene, csrc, cbox, dg.bossHome.x + 2.5, dg.bossHome.z + 1.5, 0.6, k);
+    }
+    window.__glbLoaded += 2;
+  }
+  ASSET_READY.resolve();
+})();
+
 const brazierFlames = [];
 // Town walls with south gate (gap at x 60..72, z -28) + crenellations + towers
 {
@@ -2262,7 +2433,389 @@ const ELEMENT_COLORS = { fire: 0xff7a2a, frost: 0x7ad4ff, lightning: 0xc9a2ff, s
 function entBase(parts, barW, barY, barColor) {
   const bar = makeHpBar(barW, barY, barColor);
   parts.group.add(bar);
-  return { ...parts, bar, tx: 0, ty: 0, tz: 0, tyaw: 0, speedNow: 0, animT: rand() * 5, lastState: '', atkPhase: 1, castPhase: 1, deadT: 0, hpRatio: 1, flashNow: false };
+  return { ...parts, bar, barY, tx: 0, ty: 0, tz: 0, tyaw: 0, speedNow: 0, animT: rand() * 5, lastState: '', atkPhase: 1, castPhase: 1, deadT: 0, hpRatio: 1, flashNow: false };
+}
+
+
+// ════════════════════════ P8 GLB RIG SYSTEM (KayKit + Quaternius, CC0) ════════════════════════
+// Procedural humanoids remain as instant placeholders; when the real GLB arrives the
+// procedural meshes are hidden and the skinned rig takes over (see docs/assets/ASSET-REGISTER.md).
+function loadGLB(url) {
+  if (!glbCache.has(url)) {
+    glbCache.set(url, gltfLoader.loadAsync(url)
+      .then(g => { window.__glbLoaded = (window.__glbLoaded || 0) + 1; return g; })
+      .catch(err => { console.warn('[p8] GLB load failed:', url, err); window.__glbFailed = (window.__glbFailed || 0) + 1; return null; }));
+  }
+  return glbCache.get(url);
+}
+function findBoneDeep(root, pred) {
+  let found = null;
+  root.traverse(o => { if (!found && pred(o)) found = o; });
+  return found;
+}
+const _wv = new THREE.Vector3(), _wv2 = new THREE.Vector3();
+function boneWorldPos(bone) { return bone.getWorldPosition(new THREE.Vector3()); }
+function normBoneName(o) { return o.name.toLowerCase().replace(/[^a-z0-9]/g, ''); }
+
+// True rendered bounds: union of skinned vertex positions (getVertexPosition applies
+// the full skeleton). Neither geometry-node bounds nor Box3.setFromObject is reliable
+// across KayKit/Quaternius rigs — this is ground truth of what the GPU draws.
+const _sv = new THREE.Vector3();
+function measureSkinnedBox(model) {
+  const box = new THREE.Box3();
+  model.traverse(o => {
+    if (o.isSkinnedMesh && o.geometry?.attributes?.position) {
+      const cnt = o.geometry.attributes.position.count;
+      for (let i = 0; i < cnt; i += 2) { o.getVertexPosition(i, _sv); box.expandByPoint(_sv); }
+    }
+  });
+  return box;
+}
+const rigScaleCache = new Map();
+// Forward calibration, MEASURED from bind pose: bipeds face toeAvg-head direction;
+// quadrupeds face head-centroid direction. Wrapper yaw = -atan2(dx,dz) aligns model to +Z.
+function calibForwardYaw(model) {
+  model.updateWorldMatrix(true, true);
+  const head = findBoneDeep(model, o => o.isBone && normBoneName(o) === 'head');
+  const toes = [];
+  model.traverse(o => { if (o.isBone && normBoneName(o).startsWith('toes')) toes.push(boneWorldPos(o)); });
+  if (head && toes.length >= 1) {
+    const hp = boneWorldPos(head);
+    const tp = toes.reduce((a, p) => a.add(p), new THREE.Vector3()).multiplyScalar(1 / toes.length);
+    const dx = tp.x - hp.x, dz = tp.z - hp.z;
+    if (Math.hypot(dx, dz) > 0.04) return -Math.atan2(dx, dz);
+  }
+  if (head) {
+    const bones = [];
+    model.traverse(o => { if (o.isBone) bones.push(boneWorldPos(o)); });
+    if (bones.length) {
+      const c = bones.reduce((a, p) => a.add(p), new THREE.Vector3()).multiplyScalar(1 / bones.length);
+      const hp = boneWorldPos(head);
+      const dx = hp.x - c.x, dz = hp.z - c.z;
+      if (Math.hypot(dx, dz) > 0.04) return -Math.atan2(dx, dz);
+    }
+  }
+  return 0;
+}
+const WEAPON_ATTACH = {
+  staff: { rot: [-Math.PI / 2, 0, 0], pos: [0, 0, 0] },
+  wand: { rot: [-Math.PI / 2, 0, 0], pos: [0, 0, 0] },
+  sword_1handed: { rot: [-Math.PI / 2, 0, 0], pos: [0, 0, 0] },
+  sword_2handed: { rot: [-Math.PI / 2, 0, 0], pos: [0, 0, 0] },
+  axe_2handed: { rot: [-Math.PI / 2, 0, 0], pos: [0, 0, 0] },
+  shield_round: { rot: [0, 0, 0], pos: [0, -0.06, 0.02] },
+};
+function prepRigMaterials(model, cfg) {
+  const mats = [];
+  model.traverse(o => {
+    if (!o.isMesh) return;
+    o.castShadow = true; o.receiveShadow = false;
+    if (!o.material) return;
+    const cloneMats = m => {
+      const c = m.clone();
+      if ('envMapIntensity' in c) c.envMapIntensity = 0.55;
+      if (cfg.tint) c.color.multiply(new THREE.Color(cfg.tint));
+      if (cfg.emissive) { c.emissive = new THREE.Color(cfg.emissive); c.emissiveIntensity = cfg.emissiveI ?? 0.35; }
+      c.userData.baseEmissive = c.emissive ? c.emissive.getHex() : 0;
+      c.userData.baseEI = c.emissiveIntensity ?? 1;
+      mats.push(c);
+      return c;
+    };
+    o.material = Array.isArray(o.material) ? o.material.map(cloneMats) : cloneMats(o.material);
+  });
+  return mats;
+}
+function attachRig(e, cfg) {
+  if (e.rig || e.rigPending) return;
+  e.rigPending = true;
+  loadGLB(cfg.url).then(gltf => {
+    e.rigPending = false;
+    if (!gltf || !e.group.parent) return;
+    const model = SkeletonUtils.clone(gltf.scene);
+    model.updateWorldMatrix(true, true);
+    const fwd = (cfg.fwd !== undefined) ? cfg.fwd : calibForwardYaw(model);
+    // scale calibration from POSED true bounds (cached per URL)
+    let k = rigScaleCache.get(cfg.url);
+    if (k === undefined) {
+      const probeMixer = new THREE.AnimationMixer(model);
+      const idleName = cfg.idleClip || gltf.animations.find(a => /(^|\|)idle$/i.test(a.name) || /_idle$/i.test(a.name))?.name || gltf.animations[0]?.name;
+      if (idleName) {
+        const clip = gltf.animations.find(a => a.name === idleName);
+        probeMixer.clipAction(clip).play();
+        probeMixer.setTime(0.25);
+      }
+      model.updateWorldMatrix(true, true);
+      const box = measureSkinnedBox(model);
+      const sz = box.getSize(new THREE.Vector3());
+      window.__rigNative = window.__rigNative || {};
+      window.__rigNative[cfg.url] = [sz.x, sz.y, sz.z].map(v => Math.round(v * 100) / 100);
+      const native = cfg.fit === 'length' ? Math.max(sz.x, sz.z) : sz.y;
+      k = cfg.height / Math.max(0.05, native);
+      rigScaleCache.set(cfg.url, k);
+      probeMixer.stopAllAction();
+    }
+    model.scale.setScalar(k);
+    const wrap = new THREE.Group();
+    wrap.rotation.y = fwd;
+    wrap.add(model);
+    const mats = prepRigMaterials(model, cfg);
+    // hide procedural body (keep HP bar + label sprites + flame sprite visible)
+    for (const c of [...e.group.children]) {
+      if (c === wrap || c === e.bar || c.isSprite) continue;
+      c.visible = false;
+    }
+    e.group.add(wrap);
+    // label sprites + HP bar + burn flame ride at heights matched to the new model
+    for (const c of e.group.children) {
+      if (c.isSprite && c !== e.flame) c.position.y = cfg.height + (cfg.labelOff ?? 0.85);
+    }
+    if (e.bar) e.bar.position.y = cfg.height + 0.38;
+    if (e.flame) e.flame.position.y = cfg.height * 0.62;
+    const mixer = new THREE.AnimationMixer(model);
+    const actions = {};
+    for (const clip of gltf.animations) {
+      const short = clip.name.includes('|') ? clip.name.split('|').pop() : clip.name;
+      actions[short] = mixer.clipAction(clip);
+      actions[short].setEffectiveWeight(0);
+    }
+    const headBone = findBoneDeep(model, o => o.isBone && normBoneName(o) === 'head');
+    const handR = findBoneDeep(model, o => o.isBone && ['handslotr', 'handr'].includes(normBoneName(o)));
+    const handL = findBoneDeep(model, o => o.isBone && ['handslotl', 'handl'].includes(normBoneName(o)));
+    const headMeshes = [];
+    model.traverse(o => { if (o.isMesh && /head|hair|hood/i.test(o.name)) headMeshes.push(o); });
+    e.rig = { model, wrap, mixer, actions, mats, headBone, handR, handL, headMeshes, cfg, loco: '', once: null, lastHp: 1, airT: 0, wasGrounded: true, k, fwd };
+    window.__rigsReady = (window.__rigsReady || 0) + 1;
+    // weapons onto hand bones
+    const attachWeapon = (bone, wname, side) => {
+      if (!bone || !wname) return;
+      loadGLB('/models/weapons/' + wname + '.glb').then(wg => {
+        if (!wg || !e.rig) return;
+        const wm = SkeletonUtils.clone(wg.scene);
+        const att = WEAPON_ATTACH[wname] || WEAPON_ATTACH.sword_1handed;
+        wm.position.set(...(att.pos || [0, 0, 0]));
+        wm.rotation.set(...(att.rot || [0, 0, 0]));
+        if (side === 'L') wm.rotation.y += Math.PI;
+        wm.traverse(o => { if (o.isMesh) { o.castShadow = true; } });
+        bone.add(wm);
+        e.rig['weapon' + side] = wm;
+      });
+    };
+    attachWeapon(handR, cfg.weaponR, 'R');
+    attachWeapon(handL, cfg.weaponL, 'L');
+    // Thornback adaptation: bone spikes along the spine (model is already a beast;
+    // thorns + dark hide make it the Thornback, not a plain dinosaur)
+    if (cfg.spikes) {
+      const spineBones = [];
+      model.traverse(o => { if (o.isBone && /spine|chest|hips|neck/i.test(o.name)) spineBones.push(o); });
+      const spikeM = new THREE.MeshStandardMaterial({ color: 0xd8cfb8, roughness: 0.85 });
+      const spikeGeo = new THREE.ConeGeometry(0.09 * k * cfg.height, 0.5 * k * cfg.height, 6);
+      for (const b of spineBones.slice(0, 4)) {
+        for (let i = 0; i < 2; i++) {
+          const sp = new THREE.Mesh(spikeGeo, spikeM);
+          sp.castShadow = true;
+          sp.position.set(0, 0.02, (i - 0.5) * 0.22 * k * cfg.height);
+          sp.rotation.x = -0.5;
+          b.add(sp);
+        }
+      }
+    }
+  });
+}
+const RIG_CFG = {
+  mage: { url: '/models/characters/mage.glb', height: 1.64, weaponR: 'staff', atkClip: '2H_Melee_Attack_Chop' },
+  knight: { url: '/models/characters/knight.glb', height: 1.68, weaponR: 'sword_1handed', weaponL: 'shield_round', atkClip: '1H_Melee_Attack_Chop' },
+  rogue: { url: '/models/characters/rogue.glb', height: 1.62, weaponR: 'sword_1handed', atkClip: '1H_Melee_Attack_Chop' },
+  barbarian: { url: '/models/characters/barbarian.glb', height: 1.71, weaponR: 'axe_2handed', atkClip: '2H_Melee_Attack_Chop' },
+  skeleton_warrior: { url: '/models/characters/skeleton_warrior.glb', height: 1.98, weaponR: 'sword_1handed', weaponL: 'shield_round', atkClip: '1H_Melee_Attack_Chop', deathClip: 'Death_A', castClip: '1H_Melee_Attack_Chop', locoTable: [['Idle', 0.5, 1], ['Walking_A', 0.5, 3.4], ['Running_A', 3.4, 1e9]] },
+  skeleton_mage: { url: '/models/characters/skeleton_mage.glb', height: 1.84, atkClip: 'Spellcast_Shoot', deathClip: 'Death_A', tint: 0xaebfd4, emissive: 0x16283d, emissiveI: 0.5, locoTable: [['Idle_Combat', 0.5, 1], ['Walking_A', 0.5, 3.4], ['Running_A', 3.4, 1e9]] },
+  triceratops: { url: '/models/creatures/Triceratops.glb', height: 7.2, fit: 'length', tint: 0x9a8a72, spikes: true, atkClip: 'Triceratops_Attack', deathClip: 'Triceratops_Death', locoTable: [['Triceratops_Idle', 0.5, 1], ['Triceratops_Walk', 0.5, 3.4], ['Triceratops_Run', 3.4, 1e9]] },
+  fox: { url: '/models/creatures/Fox.glb', height: 0.55, labelOff: 0.5 },
+  wolf: { url: '/models/creatures/Wolf.glb', height: 0.85, labelOff: 0.55 },
+  hound: { url: '/models/creatures/Wolf.glb', height: 0.8, tint: 0xb08a5e, labelOff: 0.55 },
+  deer: { url: '/models/creatures/Deer.glb', height: 1.15, labelOff: 0.6 },
+  stag: { url: '/models/creatures/Stag.glb', height: 1.35, emissive: 0x24425e, emissiveI: 0.55, labelOff: 0.65 },
+};
+// locomotion clip+rate by ground speed (KayKit/Quaternius clips are in-place cycles)
+function rigLocoFor(cfg, speed) {
+  const table = cfg.loco || [
+    ['Idle', 0.6, 1], ['Walking_A', 0.6, 2.4], ['Running_A', 2.4, 7.0], ['Running_B', 7.0, 1e9],
+  ];
+  for (const [clip, lo, hi] of table) {
+    if (speed >= lo && speed < hi) return clip;
+  }
+  return 'Idle';
+}
+function rigSetLoco(e, clip, rate, dt) {
+  const rig = e.rig;
+  if (!rig.actions[clip]) clip = Object.keys(rig.actions)[0];
+  if (rig.loco !== clip) {
+    const prev = rig.actions[rig.loco];
+    if (prev) { prev.fadeOut(0.18); (rig.toStop ||= []).push({ act: prev, t: 0.22 }); }
+    const next = rig.actions[clip];
+    next.reset(); next.setLoop(THREE.LoopRepeat, Infinity); next.enabled = true;
+    next.fadeIn(0.18); next.play();
+    rig.loco = clip;
+  }
+  const act = rig.actions[clip];
+  if (act) act.timeScale = rate || 1;
+  return act;
+}
+function rigPlayOnce(e, clip, fade = 0.07, hold = false) {
+  const rig = e.rig;
+  const act = rig.actions[clip];
+  if (!act) return;
+  if (rig.loco && rig.actions[rig.loco]) {
+    const prev = rig.actions[rig.loco];
+    prev.fadeOut(0.08); (rig.toStop ||= []).push({ act: prev, t: 0.12 });
+  }
+  rig.loco = '';
+  act.reset(); act.setLoop(THREE.LoopOnce, 1); act.clampWhenFinished = true;
+  act.enabled = true; act.fadeIn(fade); act.play();
+  rig.once = clip;
+  rig.hold = hold;
+}
+function rigTickStops(e, dt) {
+  const rig = e.rig;
+  if (!rig.toStop) return;
+  for (let i = rig.toStop.length - 1; i >= 0; i--) {
+    const it = rig.toStop[i];
+    it.t -= dt;
+    if (it.t <= 0) { it.act.stop(); it.act.setEffectiveWeight(0); rig.toStop.splice(i, 1); }
+  }
+}
+function rigUpdateOnce(e, dt) {
+  const rig = e.rig;
+  if (!rig.once) return false;
+  const act = rig.actions[rig.once];
+  if (!act) { rig.once = null; return false; }
+  if (rig.hold) return true;
+  if (act.time >= (act.getClip().duration || 0) - 0.02 || !act.isRunning()) {
+    act.fadeOut(0.15);
+    rig.once = null;
+    rig.loco = ''; // force loco re-pick next frame
+    return false;
+  }
+  return true;
+}
+function rigApplyFlash(e) {
+  const rig = e.rig;
+  if (!rig) return;
+  const on = !!e.flashNow;
+  for (const m of rig.mats) {
+    if (!m.emissive) continue;
+    if (on) { m.emissive.setHex(0xa02020); m.emissiveIntensity = 0.85; }
+    else { m.emissive.setHex(m.userData.baseEmissive || 0); m.emissiveIntensity = m.userData.baseEI ?? 1; }
+  }
+}
+const _headQ = new THREE.Quaternion(), _headE = new THREE.Euler();
+function animateRigHumanoid(e, dt, t) {
+  const rig = e.rig, cfg = rig.cfg;
+  const st = e.netState || 'idle';
+  if (e.animSeed === undefined) e.animSeed = e.animT || 0;
+  e.crouchBlend = dampF(e.crouchBlend || 0, (e.crouchNow || st === 'gather') ? 1 : 0, 10, dt);
+  e.swimBlend = dampF(e.swimBlend || 0, e.swimming ? 1 : 0, 6, dt);
+  const entered = st !== e.lastState;
+  let active = rigUpdateOnce(e, dt);
+  const isDown = e.downed || e.dead;
+  if (isDown) {
+    if (rig.loco !== '__dead') { rigPlayOnce(e, 'Death_A', 0.12, true); rig.loco = '__dead'; active = true; }
+  } else if (rig.hold) {
+    rig.hold = false;
+    if (rig.once && rig.actions[rig.once]) rig.actions[rig.once].fadeOut(0.15);
+    rig.once = null; rig.loco = '';
+  } else if (entered && st === 'attack') { rigPlayOnce(e, cfg.atkClip || '2H_Melee_Attack_Chop'); active = true; }
+  else if (entered && st === 'dodge') { rigPlayOnce(e, 'Dodge_Forward'); active = true; }
+  else if (st === 'cast') { rigSetLoco(e, rig.actions.Spellcasting ? 'Spellcasting' : (cfg.castClip || 'Spellcast_Shoot'), 1, dt); }
+  else if (st === 'gather') { rigSetLoco(e, rig.actions.PickUp ? 'PickUp' : 'Idle', e.crouchNow ? 0.8 : 1, dt); }
+  else if (!active) {
+    rigSetLoco(e, rig.loco === '__dead' ? 'Idle' : rig.loco || 'Idle', 1, dt);
+    if (e.swimming || e.swimBlend > 0.4) {
+      rigSetLoco(e, rig.actions.Walking_A ? 'Walking_A' : 'Idle', 0.75, dt);
+    } else if (!e.grounded && (e.vyNow || 0) !== 0 && (e.group.position.y > (e.ty || 0) + 0.25)) {
+      rigSetLoco(e, rig.actions.Jump_Full_Short ? 'Jump_Full_Short' : 'Jump_Idle', 1, dt);
+    } else {
+      const sp = e.speedNow || 0;
+      const clip = sp < 0.5 ? 'Idle' : sp < 2.4 ? 'Walking_A' : sp < 7.0 ? 'Running_A' : 'Running_B';
+      const rate = sp < 0.5 ? 1 : sp < 2.4 ? clamp(sp / 1.5, 0.65, 1.35) : sp < 7.0 ? clamp(sp / 4.4, 0.7, 1.5) : clamp(sp / 5.9, 0.8, 1.45);
+      rigSetLoco(e, rig.actions[clip] ? clip : 'Idle', rate, dt);
+    }
+  }
+  // landing reaction: touchdown after >0.3s airborne plays Jump_Land
+  const groundedNow = e.grounded !== false;
+  if (!groundedNow) rig.airT += dt;
+  else if (!rig.wasGrounded) {
+    if (rig.airT > 0.3 && !isDown && !rig.once) rigPlayOnce(e, 'Jump_Land', 0.05);
+    rig.airT = 0;
+  }
+  rig.wasGrounded = groundedNow;
+  rigTickStops(e, dt);
+  // hit reaction on hp drop
+  if (e.hpRatio !== undefined && e.hpRatio < rig.lastHp - 0.002 && !isDown && st !== 'attack') {
+    if (!rig.once) rigPlayOnce(e, 'Hit_A', 0.05);
+  }
+  if (e.hpRatio !== undefined) rig.lastHp = e.hpRatio;
+  // crouch dip + swim lean (rig wrap, not whole entity — server transform untouched)
+  rig.wrap.position.y = -0.22 * e.crouchBlend * (1 - e.swimBlend);
+  rig.wrap.rotation.x = 0.5 * e.swimBlend;
+  rig.mixer.update(dt);
+  // head look: applied AFTER mixer (mixer resets bone each frame, so this never accumulates)
+  if (rig.headBone) {
+    let yawOff = Math.sin(t * 0.45 + e.animSeed * 7) * 0.22 * (e.speedNow < 0.5 && st === 'idle' ? 1 : 0.3);
+    let pitchOff = -(e.targetPitch || 0) * 0.35 + (st === 'cast' ? -0.08 : 0) + e.swimBlend * -0.3;
+    if (e.aiming && e.cyaw !== undefined) {
+      let rel = e.cyaw - e.group.rotation.y - rig.fwd;
+      while (rel > Math.PI) rel -= Math.PI * 2; while (rel < -Math.PI) rel += Math.PI * 2;
+      yawOff = clamp(rel * 0.7, -0.65, 0.65);
+    }
+    _headE.set(pitchOff, yawOff, 0, 'YXZ');
+    _headQ.setFromEuler(_headE);
+    rig.headBone.quaternion.multiply(_headQ);
+  }
+  rigApplyFlash(e);
+  e.lastState = st;
+}
+function animateRigMonster(e, dt, t) {
+  const rig = e.rig, cfg = rig.cfg;
+  const st = e.rawState || e.netState || 'idle';
+  if (e.animSeed === undefined) e.animSeed = e.animT || 0;
+  const entered = st !== e.lastState;
+  const busy = rigUpdateOnce(e, dt);
+  if (e.dead) {
+    if (rig.loco !== '__dead') { rigPlayOnce(e, cfg.deathClip || 'Death', 0.1, true); rig.loco = '__dead'; }
+  } else if (!busy) {
+    if ((entered && (st === 'attack' || st === 'windup'))) {
+      rigPlayOnce(e, cfg.atkClip, 0.06);
+    } else {
+      const table = cfg.locoTable || [['Idle', 0.5, 1], ['Walk', 0.5, 3.2], ['Run', 3.2, 1e9]];
+      const sp = e.speedNow || 0;
+      let clip = 'Idle', rate = 1;
+      for (const [c, lo, hi] of table) if (sp >= lo && sp < hi) { clip = c; rate = lo > 0.4 ? clamp(sp / (lo * 1.7), 0.7, 1.4) : 1; break; }
+      if (!rig.actions[clip]) clip = Object.keys(rig.actions)[0];
+      rigSetLoco(e, clip, rate, dt);
+    }
+  }
+  rig.mixer.update(dt);
+  rigTickStops(e, dt);
+  rigApplyFlash(e);
+  e.lastState = st;
+}
+function animateRigPet(e, dt, t) {
+  const rig = e.rig;
+  if (e.downed) {
+    if (rig.loco !== '__dead') { rigPlayOnce(e, 'Death', 0.15, true); rig.loco = '__dead'; }
+  } else if (rig.hold) {
+    rig.hold = false;
+    if (rig.once && rig.actions[rig.once]) rig.actions[rig.once].fadeOut(0.15);
+    rig.once = null; rig.loco = '';
+    rig.mixer.update(dt);
+  } else if (!rigUpdateOnce(e, dt)) {
+    const sp = e.speedNow || 0;
+    const clip = sp < 0.4 ? 'Idle' : sp < 3.2 ? 'Walk' : 'Gallop';
+    rigSetLoco(e, rig.actions[clip] ? clip : 'Idle', sp < 0.4 ? 1 : clamp(sp / (sp < 3.2 ? 1.8 : 4.2), 0.7, 1.35), dt);
+  }
+  rig.mixer.update(dt);
+  rigTickStops(e, dt);
+  rigApplyFlash(e);
 }
 
 // ───────────────────────── companion animals ─────────────────────────
@@ -2412,6 +2965,7 @@ function syncPets(list) {
       e.bar.visible = !!pt.ownerId;
       scene.add(e.group);
       petEnts.set(pt.id, e);
+      if (RIG_CFG[pt.kind]) attachRig(e, RIG_CFG[pt.kind]);
     }
     e.tx = pt.x; e.ty = pt.y; e.tz = pt.z; e.tyaw = pt.yaw;
     e.ownerId = pt.ownerId; e.mode = pt.mode; e.downed = pt.downed;
@@ -2434,6 +2988,7 @@ function syncPets(list) {
   for (const [id, e] of petEnts) if (!seen.has(id)) { unregisterCloth(e.group); scene.remove(e.group); petEnts.delete(id); }
 }
 function animatePet(e, dt, t) {
+  if (e.rig) { animateRigPet(e, dt, t); return; }
   if (e.animSeed === undefined) e.animSeed = e.animT || 0;
   e.animT += dt * (2 + clamp(e.speedNow / 3, 0, 1.6) * 5);
   const ph = e.animT, mb = clamp(e.speedNow / 3, 0, 1);
@@ -2482,6 +3037,7 @@ function syncPlayers(list, selfId) {
       e.group.position.set(p.x, p.y, p.z);
       scene.add(e.group);
       playerEnts.set(p.id, e);
+      attachRig(e, RIG_CFG[['mage', 'knight', 'rogue', 'barbarian'][Math.abs(p.id) % 4]]);
     }
     e.tx = p.x; e.ty = p.y; e.tz = p.z; e.tyaw = p.yaw; e.targetPitch = p.pitch;
     e.netState = p.anim; e.downed = p.downed; e.crouchNow = p.crouch; e.hpRatio = p.hp / p.maxHp;
@@ -2516,6 +3072,7 @@ function syncMonsters(list) {
       e.group.add(fl); e.flame = fl;
       scene.add(e.group);
       monsterEnts.set(m.id, e);
+      attachRig(e, RIG_CFG[m.kind === 'thornback' ? 'triceratops' : m.kind === 'wraith' ? 'skeleton_mage' : 'skeleton_warrior']);
     }
     e.tx = m.x; e.ty = m.y; e.tz = m.z; e.tyaw = m.yaw;
     e.netState = m.state === 'windup' && m.kind === 'knight' ? 'cast' : m.state;
@@ -2538,6 +3095,7 @@ function syncGuards(list) {
       e.group.position.set(gd.x, gd.y, gd.z);
       scene.add(e.group);
       guardEnts.set(gd.id, e);
+      attachRig(e, RIG_CFG.knight);
     }
     e.tx = gd.x; e.ty = gd.y; e.tz = gd.z; e.tyaw = gd.yaw;
     e.netState = gd.state === 'chase' ? 'chase' : 'walk'; e.dead = gd.dead; e.flashNow = gd.flash;
@@ -2773,6 +3331,7 @@ function applyFlash(e, on) {
   }
 }
 function animateHumanoid(e, dt, t) {
+  if (e.rig) { animateRigHumanoid(e, dt, t); return; }
   if (e.baseScaleY === undefined) e.baseScaleY = e.group.scale.y;
   if (e.torsoBaseY === undefined) e.torsoBaseY = e.torso.position.y;
   if (e.animSeed === undefined) e.animSeed = e.animT || 0;
@@ -2903,6 +3462,7 @@ function animateHumanoid(e, dt, t) {
   e.lastState = st;
 }
 function animateMonster(e, dt, t) {
+  if (e.rig) { animateRigMonster(e, dt, t); return; }
   const st = e.netState || 'idle';
   if (e.animSeed === undefined) e.animSeed = e.animT || 0;
   e.animT += dt * (2.4 + clamp(e.speedNow / 4, 0, 1.4) * 5);
@@ -3020,7 +3580,11 @@ function stepEntities(dt, t) {
     let dy = e.tyaw - e.group.rotation.y;
     while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
     e.group.rotation.y += dy * (1 - Math.exp(-9 * dt));
-    if (e.dead) {
+    if (e.dead && e.rig) {
+      e.deadT = Math.min(1, e.deadT + dt * 0.9);
+      animateRigMonster(e, dt, t); // death clip pose (no group tilt)
+      if (e.bar) e.bar.visible = false;
+    } else if (e.dead) {
       e.deadT = Math.min(1, e.deadT + dt * 0.9);
       e.group.rotation.x = -e.deadT * 1.35;
       e.group.position.y = e.ty - e.deadT * 0.6;
@@ -3030,7 +3594,7 @@ function stepEntities(dt, t) {
       animateMonster(e, dt, t);
       if (e.bar) setHpBar(e.bar, e.hpRatio);
     }
-    applyFlash(e, e.flashNow && !e.dead);
+    if (!e.rig) applyFlash(e, e.flashNow && !e.dead);
     if (e.flame && e.flame.visible) { const f = 2.2 + Math.sin(t * 17 + e.animT) * 0.5; e.flame.scale.set(f, f * 1.2, 1); }
     if (e.bar) e.bar.lookAt(camera.position);
   }
@@ -3044,11 +3608,14 @@ function stepEntities(dt, t) {
     let dy = e.tyaw - e.group.rotation.y;
     while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
     e.group.rotation.y += dy * (1 - Math.exp(-12 * dt));
-    if (e.dead) {
+    if (e.dead && e.rig) {
+      e.deadT = Math.min(1, e.deadT + dt * 1.1);
+      animateRigHumanoid(e, dt, t);
+    } else if (e.dead) {
       e.deadT = Math.min(1, e.deadT + dt * 1.1);
       e.group.rotation.x = -e.deadT * 1.4; e.group.position.y = e.ty - e.deadT * 0.4;
     } else { e.deadT = 0; e.group.rotation.x = 0; e.netState = e.speedNow > 3.4 ? 'chase' : e.netState; animateHumanoid(e, dt, t); }
-    applyFlash(e, e.flashNow && !e.dead);
+    if (!e.rig) applyFlash(e, e.flashNow && !e.dead);
     if (e.bar) { setHpBar(e.bar, e.hpRatio); e.bar.lookAt(camera.position); }
   }
   for (const e of nodeEnts.values()) {
@@ -3582,9 +4149,10 @@ document.addEventListener('keydown', e => {
     transFromPos.copy(camera.position); transFromQuat.copy(camera.quaternion); camTransT = 1;
     if (!firstPerson) camSmooth.copy(camera.position); // glide out of first-person
     firstPerson = !firstPerson;
-    fpRig.visible = firstPerson;
+    fpRig.visible = firstPerson && !(selfId !== null && playerEnts.get(selfId)?.rig);
     const le = playerEnts.get(selfId);
-    if (le) le.group.visible = !firstPerson;
+    if (le) le.group.visible = !(firstPerson && !le.rig);
+    if (le?.rig?.headMeshes) for (const hm of le.rig.headMeshes) hm.visible = !firstPerson;
     addFeed(firstPerson ? '👁 First-person view' : '🎬 Third-person view', '');
     audio.uiClick();
   } else if (c === 'KeyE') {
@@ -3779,6 +4347,7 @@ function stepCamera(dt, t) {
     prevVyNow = vyN; prevCamYawP = camYaw; prevCamPitchP = camPitch;
     fpLandDip = dampF(fpLandDip, 0, 3.5, dt);
     eye.y -= fpLandDip * 0.13;
+    if (selfEnt?.rig) { eye.x += Math.sin(camYaw) * 0.34; eye.z += Math.cos(camYaw) * 0.34; }
     camera.position.copy(eye);
     camera.rotation.order = 'YXZ';
     camera.rotation.y = camYaw + Math.PI;
@@ -3887,7 +4456,9 @@ function stepCamera(dt, t) {
     } else lt.classList.add('hidden');
   } else if (lt) lt.classList.add('hidden');
   if (selfEnt) {
-    selfEnt.group.visible = !firstPerson;
+    selfEnt.group.visible = !(firstPerson && !selfEnt.rig);
+    fpRig.visible = firstPerson && !selfEnt.rig;
+    if (selfEnt.rig?.headMeshes) for (const hm of selfEnt.rig.headMeshes) hm.visible = !firstPerson;
     if (!firstPerson) selfEnt.group.rotation.y += 0; // yaw handled in stepEntities via net yaw
   }
 }
@@ -3896,6 +4467,7 @@ window.__emberfall = {
   camera, playerEnts, monsterEnts, camBlocked, treeColliders,
   get state() { return { camYaw, camPitch, firstPerson, lockId, camZoomOff, camPresetDist: Math.round(camPresetDist * 100) / 100, localPos: { x: localPos.x, y: localPos.y, z: localPos.z }, aimBlend }; },
   setCamYaw(v) { camYaw = v; }, setLocked(v) { locked = v; },
+  rigs() { const out = []; for (const e of [...playerEnts.values(), ...monsterEnts.values(), ...guardEnts.values(), ...petEnts.values()]) if (e.rig) out.push({ kind: e.kind || 'player', rig: e.rig, group: e.group }); return out; },
 };
 
 // ───────────────────────── pause / quality / lobby wiring ─────────────────────────
@@ -3954,9 +4526,9 @@ const SHOWCASE = (() => {
     scene.add(e.group); staged.push(e);
     return e;
   };
-  const heroAt = (x, z, yaw, state, extra = {}) => ent(makeHumanoid({ cloak: 0xe8643c, scarf: 0xf2e3c2, weapon: 'staff', hood: true, hair: 0x4a3220, hairStyle: 'long', ...extra }), x, z, yaw, state);
-  const knightAt = (x, z, yaw, state) => ent(makeHumanoid({ armor: 0x3a4054, cloak: 0x3a4054, scale: 1.22, helmet: true, horns: true, glowEyes: true, weapon: 'greatsword', cape: true, shield: true, metal: true, skin: 0xb8b0a0 }), x, z, yaw, state);
-  const guardAt = (x, z, yaw, state) => ent(makeHumanoid({ armor: 0x5a6478, cloak: 0x5a6478, helmet: true, plume: true, weapon: 'sword', metal: true, skin: 0xe8b88a, scarf: 0x8a2432 }), x, z, yaw, state);
+  const heroAt = (x, z, yaw, state, extra = {}) => { const e = ent(makeHumanoid({ cloak: 0xe8643c, scarf: 0xf2e3c2, weapon: 'staff', hood: true, hair: 0x4a3220, hairStyle: 'long', ...extra }), x, z, yaw, state); attachRig(e, RIG_CFG.mage); return e; };
+  const knightAt = (x, z, yaw, state) => { const e = ent(makeHumanoid({ armor: 0x3a4054, cloak: 0x3a4054, scale: 1.22, helmet: true, horns: true, glowEyes: true, weapon: 'greatsword', cape: true, shield: true, metal: true, skin: 0xb8b0a0 }), x, z, yaw, state); attachRig(e, RIG_CFG.skeleton_warrior); return e; };
+  const guardAt = (x, z, yaw, state) => { const e = ent(makeHumanoid({ armor: 0x5a6478, cloak: 0x5a6478, helmet: true, plume: true, weapon: 'sword', metal: true, skin: 0xe8b88a, scarf: 0x8a2432 }), x, z, yaw, state); attachRig(e, RIG_CFG.knight); return e; };
   const thornAt = (x, z, yaw, state) => ent(makeThornback(), x, z, yaw, state);
   const wraithAt = (x, z, yaw, state, lift = 0.4) => ent(makeWraith(), x, z, yaw, state, { lift });
   const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
@@ -3965,7 +4537,7 @@ const SHOWCASE = (() => {
   switch (shot) {
     case 1: { // hero close-up at camp (player + companion)
       heroAt(0, 82, 0.35, 'idle');
-      ent(makeHumanoid({ cloak: 0x2a7a8a, scarf: 0xe8d9b8, weapon: 'sword', hair: 0x2c2016, hairStyle: 'bun', skin: 0xd89a68, eyeColor: 0x2a4a7a }), 1.55, 83.1, 0.1, 'idle');
+      { const npcE = ent(makeHumanoid({ cloak: 0x2a7a8a, scarf: 0xe8d9b8, weapon: 'sword', hair: 0x2c2016, hairStyle: 'bun', skin: 0xd89a68, eyeColor: 0x2a4a7a }), 1.55, 83.1, 0.1, 'idle'); attachRig(npcE, RIG_CFG.rogue); }
       const gy = heightAt(0, 82);
       setCam(1.5, gy + 1.75, 85.6, 0.15, gy + 1.35, 82.2);
       break; }
