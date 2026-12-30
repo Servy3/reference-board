@@ -250,6 +250,14 @@ copy_sel([os.path.join(QUAT, 'dinosaurs_pack', n) for n in ['Triceratops.glb', '
 copy_sel([os.path.join(QUAT, 'animals_pack', n) for n in ['Fox.glb', 'Wolf.glb', 'Deer.glb', 'Stag.glb']],
          os.path.join(OUT, 'creatures'))
 
+print('── cat & owl (Vuena free sample, CC0) ──')
+VUENA = os.path.join(RAW, 'p9/vuena/GLB')
+CAT_ANIMS = {'idle','idle_alt','walk','run','jump','eat','sit','sleep','attack','call','hit','death'}
+OWL_ANIMS = {'idle','idle_alt','walk','fly','jump','eat','sit','sleep','attack','call','hit','death'}
+build_pruned(os.path.join(VUENA, 'animal_cat.glb'), os.path.join(OUT, 'creatures', 'Cat.glb'), CAT_ANIMS)
+build_pruned(os.path.join(VUENA, 'animal_owl.glb'), os.path.join(OUT, 'creatures', 'Owl.glb'), OWL_ANIMS)
+copy_sel([os.path.join(QUAT, 'animals_pack', 'Husky.glb')], os.path.join(OUT, 'creatures'))
+
 print('── nature ──')
 copy_sel(sorted(glob.glob(os.path.join(QUAT, 'nature_pack/*.glb'))), os.path.join(OUT, 'nature'))
 

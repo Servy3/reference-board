@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import {
   heightAt, collideBuildings, inTown, inSnow, nearCampfire,
-  NODE_SPawns, MONSTER_HOME, TOWN_PATROL, MAX_PLAYERS, BUILDINGS,
+  NODE_SPawns, MONSTER_HOME, TOWN_PATROL, MAX_PLAYERS, BUILDINGS, CLASSES,
   WORLD_BOUND, DUNGEONS, PET_HOMES, WORLD_REGIONS, LOCATIONS, waterLevelAt,
 } from '../shared/world.js';
 import { initBloodShadow, shadowMonsterDamage, bloodShadowEnabled, shadowStats } from './bloodBridge.js';
@@ -106,11 +106,11 @@ class Room {
   emit(kind, data = {}) { this.events.push({ kind, ...data }); }
   alivePlayers() { return [...this.players.values()].filter(p => !p.downed && p.hp > 0); }
 
-  addPlayer(ws, name) {
+  addPlayer(ws, name, cls) {
     const slot = this.players.size;
     const [sx, sz] = SPAWN_SLOTS[slot % SPAWN_SLOTS.length];
     const p = {
-      id: uid++, ws, name: name || 'Survivor', color: PLAYER_COLORS[slot % PLAYER_COLORS.length],
+      id: uid++, ws, name: name || 'Survivor', cls: CLASSES.includes(cls) ? cls : CLASSES[slot % CLASSES.length], color: PLAYER_COLORS[slot % PLAYER_COLORS.length],
       x: sx + (Math.random() - .5) * 2, z: sz + (Math.random() - .5) * 2, y: 0,
       yaw: Math.PI, pitch: 0, camYaw: Math.PI, camPitch: 0, faceYaw: null, aiming: false,
       vx: 0, vz: 0, vy: 0, grounded: true, swimming: false, dodgeT: 0, dodgeCd: 0, jumpCd: 0, aimT: 0, dodgeDx: 0, dodgeDz: 1,
@@ -1037,7 +1037,7 @@ class Room {
 
   snapshotFor(self) {
     const pub = p => ({
-      id: p.id, name: p.name, color: p.color, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch,
+      id: p.id, name: p.name, cls: p.cls, color: p.color, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch,
       cyaw: p.camYaw, grounded: p.grounded !== false, swimming: !!p.swimming, aiming: !!p.aiming,
       hp: Math.round(p.hp), maxHp: p.maxHp, downed: p.downed, downedT: Math.ceil(p.downedT),
       crouch: p.crouch, moving: p.moving, anim: p.anim, disguise: p.disguise, wanted: p.wanted,
@@ -1132,7 +1132,7 @@ wss.on('connection', ws => {
           ws.send(JSON.stringify({ type: 'roomFull', max: MAX_PLAYERS }));
           return;
         }
-        player = room.addPlayer(ws, String(msg.name || 'Survivor').slice(0, 20));
+        player = room.addPlayer(ws, String(msg.name || 'Survivor').slice(0, 20), msg.cls);
         ws.send(JSON.stringify({ type: 'joined', code: room.code, playerId: player.id, max: MAX_PLAYERS }));
         room.emit('hint', { playerId: player.id, text: `Welcome to Emberfall, ${player.name}. Warden Mira is by the campfire — press E to listen.` });
         return;
@@ -1153,7 +1153,9 @@ wss.on('connection', ws => {
         else if (msg.a === 'use') room.useItem(player, msg.item);
         else if (msg.a === 'craft') room.craft(player, msg.recipe);
         else if (['fire','frost','lightning','heal','wave','spear','chain','shadow','pulse','root'].includes(msg.a)) room.castSpell(player, msg.a);
-        else if (msg.a === 'petCycle') {
+        else if (msg.a === 'setClass') {
+          if (CLASSES.includes(msg.cls)) player.cls = msg.cls;
+        } else if (msg.a === 'petCycle') {
           const pt = player.petId ? room.pets.find(q => q.id === player.petId) : null;
           if (pt && !pt.downed) {
             pt.mode = pt.mode === 'follow' ? 'stay' : pt.mode === 'stay' ? 'assist' : 'follow';

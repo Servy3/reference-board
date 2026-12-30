@@ -20,6 +20,17 @@
       <input id="nameInput" maxlength="20" value="Warden" autocomplete="off" />
       <label>Co-op room code <span class="dim">(leave blank for solo / new room)</span></label>
       <input id="roomInput" maxlength="8" placeholder="e.g. EMBER42" autocomplete="off" style="text-transform:uppercase" />
+      <label>Choose your hero</label>
+      <div id="charPick">
+        <button type="button" class="char-card" data-cls="mage"><span class="char-ico">✨</span><span class="char-name">Mage</span><span class="char-role">Spellcaster</span></button>
+        <button type="button" class="char-card" data-cls="knight"><span class="char-ico">🛡️</span><span class="char-name">Knight</span><span class="char-role">Guardian</span></button>
+        <button type="button" class="char-card" data-cls="rogue"><span class="char-ico">🗡️</span><span class="char-name">Rogue</span><span class="char-role">Shadowblade</span></button>
+        <button type="button" class="char-card" data-cls="barbarian"><span class="char-ico">🪓</span><span class="char-name">Barbarian</span><span class="char-role">Berserker</span></button>
+      </div>
+      <div id="charPreviewWrap">
+        <canvas id="charPreview" width="224" height="264"></canvas>
+        <div id="charGear"></div>
+      </div>
       <div class="btn-row">
         <button id="soloBtn" class="btn btn-primary">▶ &nbsp;Play Solo</button>
         <button id="joinBtn" class="btn btn-coop">👥 &nbsp;Join Co-op (≤5)</button>

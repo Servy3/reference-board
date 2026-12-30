@@ -5,7 +5,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { heightAt, inTown, LOCATIONS, BUILDINGS, DUNGEONS } from '../shared/world.js';
+import { heightAt, inTown, LOCATIONS, BUILDINGS, DUNGEONS, CLASSES, WATER_BODIES, waterLevelAt } from '../shared/world.js';
 import { AudioEngine } from './audio.js';
 
 const $ = id => document.getElementById(id);
@@ -779,6 +779,51 @@ function placeGLB(parent, src, box, x, z, rotY, k) {
   parent.add(m);
   return m;
 }
+// P9.5: one InstancedMesh per (geometry, material) across all placements of an archetype.
+function instancePlacements(src, box, placements, castShadow = true) {
+  if (!src || !box || !placements.length) return null;
+  src.updateWorldMatrix(true, true);
+  const parts = [];
+  src.traverse(o => { if (o.isMesh) parts.push(o); });
+  const g = new THREE.Group();
+  const M = new THREE.Matrix4(), MM = new THREE.Matrix4();
+  const q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3();
+  // spatial chunks (120 m cells) so frustum culling discards off-screen regions
+  const cells = new Map();
+  for (const pl of placements) {
+    const key = `${Math.floor(pl.x / 120)},${Math.floor(pl.z / 120)}`;
+    if (!cells.has(key)) cells.set(key, []);
+    cells.get(key).push(pl);
+  }
+  for (const list of cells.values()) {
+    for (const mesh of parts) {
+      const im = new THREE.InstancedMesh(mesh.geometry, mesh.material, list.length);
+      im.castShadow = castShadow; im.receiveShadow = true;
+      list.forEach((pl, i) => {
+        const cos = Math.cos(pl.rotY), sin = Math.sin(pl.rotY);
+        v.set(pl.x - (box.cx * cos + box.cz * sin) * pl.k, heightAt(pl.x, pl.z) - box.cy * pl.k, pl.z - (-box.cx * sin + box.cz * cos) * pl.k);
+        e.set(0, pl.rotY, 0); q.setFromEuler(e);
+        sc.setScalar(pl.k);
+        M.compose(v, q, sc);
+        MM.multiplyMatrices(M, mesh.matrixWorld);
+        im.setMatrixAt(i, MM);
+      });
+      im.instanceMatrix.needsUpdate = true;
+      if (im.computeBoundingSphere) im.computeBoundingSphere();
+      g.add(im);
+    }
+  }
+  scene.add(g);
+  window.__glbLoaded = (window.__glbLoaded || 0) + placements.length;
+  return g;
+}
+async function placeByHeight(url, x, z, rotY, targetH) {
+  const [src, box] = await Promise.all([loadGLBScene(url), gltfBox(url)]);
+  if (!src || !box) return false;
+  placeGLB(scene, src, box, x, z, rotY, targetH / Math.max(0.1, box.h));
+  window.__glbLoaded = (window.__glbLoaded || 0) + 1;
+  return true;
+}
 function gltfBox(url) {
   return loadGLBScene(url).then(m => {
     if (!m) return null;
@@ -814,10 +859,7 @@ const ASSET_READY = (() => {
       if (!src || !box) continue;
       const hNeed = 7.7;
       const base = hNeed / Math.max(0.1, box.h);
-      for (const td of list) {
-        placeGLB(scene, src, box, td.sp.x, td.sp.z, td.rot, base * td.s);
-      }
-      window.__glbLoaded += list.length;
+      instancePlacements(src, box, list.map(td => ({ x: td.sp.x, z: td.sp.z, rotY: td.rot, k: base * td.s })));
       placedTrees += list.length;
     }
     if (placedTrees >= treeDefs.length * 0.5) (window.__treeIMs || []).forEach(m => { m.visible = false; });
@@ -877,19 +919,24 @@ const ASSET_READY = (() => {
   });
   rockIM.castShadow = true; rockIM.receiveShadow = true; scene.add(rockIM);
   (async () => {
-    const urls = ['/models/nature/Rock_1.glb', '/models/nature/Rock_2.glb', '/models/nature/Rock_3.glb'];
+    const urls = ['/models/nature/Rock_1.glb', '/models/nature/Rock_2.glb', '/models/nature/Rock_3.glb', '/models/nature/Rock_Moss_1.glb', '/models/nature/Rock_Moss_2.glb'];
     const loaded = [];
     for (const u of urls) { const cb = await gltfBox(u); if (cb) loaded.push([u, cb]); }
     if (!loaded.length) return;
+    const byUrl = new Map();
     for (const rp of rockPts) {
       const [u, cb] = loaded[(rand() * loaded.length) | 0];
+      if (!byUrl.has(u)) byUrl.set(u, { cb, list: [] });
+      byUrl.get(u).list.push({ x: rp.x, z: rp.z, rotY: rp.rot, k: (0.9 + rp.s * 0.5) / Math.max(0.1, cb.h) });
+    }
+    let placedRocks = 0;
+    for (const [u, { cb, list }] of byUrl) {
       const src = await loadGLBScene(u);
       if (!src) continue;
-      const k = (0.9 + rp.s * 0.5) / Math.max(0.1, cb.h);
-      placeGLB(scene, src, cb, rp.x, rp.z, rp.rot, k);
+      instancePlacements(src, cb, list);
+      placedRocks += list.length;
     }
-    rockIM.visible = false;
-    window.__glbLoaded += rockPts.length;
+    if (placedRocks > 0) rockIM.visible = false;
     ASSET_READY.resolve();
   })();
   // grass tufts with wind sway (onBeforeCompile bend by instance phase)
@@ -1323,7 +1370,7 @@ const bellCrystal = (() => {
   scene.add(g);
   return shard;
 })();
-// ── P8 village/dungeon GLB dressing (procedural hidden only on GLB success) ──
+// ── P9 village/dungeon dressing (instanced repeats; procedural hidden on GLB success) ──
 (async () => {
   const HOUSE_MAP = {
     house: ['House_1', 'House_2', 'House_3', 'House_4'],
@@ -1332,43 +1379,52 @@ const bellCrystal = (() => {
     market: ['House_4'],
   };
   const HOUSE_H = { house: 5.4, towerHouse: 7.0, hall: 7.2, market: 5.2 };
+  const wallGroups = [], pillarGroups = [];
+  const houseByUrl = new Map();
   let hi = 0;
   for (const b of BUILDINGS) {
-    if (b.kind === 'dungeonWall') {
-      const url = '/models/dungeon/wall.glb';
-      const [src, box] = await Promise.all([loadGLBScene(url), gltfBox(url)]);
-      if (!src || !box) continue;
-      const alongX = b.w >= b.d, len = alongX ? b.w : b.d;
-      const k = 4 / Math.max(0.1, box.h);
-      const n = Math.max(1, Math.ceil(len / (box.w * k * 0.96)));
-      for (let i = 0; i < n; i++) {
-        const off = -len / 2 + (i + 0.5) * (len / n);
-        placeGLB(scene, src, box, alongX ? b.x + off : b.x, alongX ? b.z : b.z + off, alongX ? 0 : Math.PI / 2, k);
-      }
-      if (b._group) b._group.visible = false;
-      window.__glbLoaded++;
-      continue;
-    }
-    if (b.kind === 'pillar') {
-      const url = '/models/dungeon/pillar_decorated.glb';
-      const [src, box] = await Promise.all([loadGLBScene(url), gltfBox(url)]);
-      if (!src || !box) continue;
-      const k = 3.6 / Math.max(0.1, box.h);
-      placeGLB(scene, src, box, b.x, b.z, rand() * 6.28, k);
-      if (b._group) b._group.visible = false;
-      window.__glbLoaded++;
-      continue;
-    }
+    if (b.kind === 'dungeonWall') { wallGroups.push(b); continue; }
+    if (b.kind === 'pillar') { pillarGroups.push(b); continue; }
     const names = HOUSE_MAP[b.kind];
     if (!names) continue;
     const url = `/models/village/${names[(hi++) % names.length]}.glb`;
+    if (!houseByUrl.has(url)) houseByUrl.set(url, []);
+    houseByUrl.get(url).push(b);
+  }
+  // dungeon walls — instanced segments along each wall run
+  {
+    const url = '/models/dungeon/wall.glb';
+    const [src, box] = await Promise.all([loadGLBScene(url), gltfBox(url)]);
+    if (src && box) {
+      const k = 4 / Math.max(0.1, box.h);
+      const pls = [];
+      for (const b of wallGroups) {
+        const alongX = b.w >= b.d, len = alongX ? b.w : b.d;
+        const n = Math.max(1, Math.ceil(len / (box.w * k * 0.96)));
+        for (let i = 0; i < n; i++) {
+          const off = -len / 2 + (i + 0.5) * (len / n);
+          pls.push({ x: alongX ? b.x + off : b.x, z: alongX ? b.z : b.z + off, rotY: alongX ? 0 : Math.PI / 2, k });
+        }
+      }
+      if (instancePlacements(src, box, pls)) for (const b of wallGroups) if (b._group) b._group.visible = false;
+    }
+  }
+  // ruins pillars — instanced
+  {
+    const url = '/models/dungeon/pillar_decorated.glb';
+    const [src, box] = await Promise.all([loadGLBScene(url), gltfBox(url)]);
+    if (src && box) {
+      const k = 3.6 / Math.max(0.1, box.h);
+      const pls = pillarGroups.map(b => ({ x: b.x, z: b.z, rotY: rand() * 6.28, k }));
+      if (instancePlacements(src, box, pls)) for (const b of pillarGroups) if (b._group) b._group.visible = false;
+    }
+  }
+  // houses — instanced per archetype (per-instance scale by kind)
+  for (const [url, list] of houseByUrl) {
     const [src, box] = await Promise.all([loadGLBScene(url), gltfBox(url)]);
     if (!src || !box) continue;
-    const k = HOUSE_H[b.kind] / Math.max(0.1, box.h);
-    const rotY = Math.PI + (b._group ? b._group.rotation.y : 0);
-    placeGLB(scene, src, box, b.x, b.z, rotY, k);
-    if (b._group) b._group.visible = false;
-    window.__glbLoaded++;
+    const pls = list.map(b => ({ x: b.x, z: b.z, rotY: Math.PI + (b._group ? b._group.rotation.y : 0), k: HOUSE_H[b.kind] / Math.max(0.1, box.h), b }));
+    if (instancePlacements(src, box, pls)) for (const pl of pls) if (pl.b._group) pl.b._group.visible = false;
   }
   // Bell Tower landmark (shard + pedestal + glow stay: finale interact visual)
   {
@@ -1382,7 +1438,7 @@ const bellCrystal = (() => {
       window.__glbLoaded++;
     }
   }
-  // Dungeon dressing: torches at entrances, golden chest at boss lairs
+  // Dungeon dressing: torches, golden chests, furniture (P9.4)
   for (const dg of DUNGEONS) {
     const [tsrc, tbox] = await Promise.all([loadGLBScene('/models/dungeon/torch.glb'), gltfBox('/models/dungeon/torch.glb')]);
     if (tsrc && tbox) {
@@ -1395,6 +1451,71 @@ const bellCrystal = (() => {
       placeGLB(scene, csrc, cbox, dg.bossHome.x + 2.5, dg.bossHome.z + 1.5, 0.6, k);
     }
     window.__glbLoaded += 2;
+    await placeByHeight('/models/dungeon/table_long.glb', dg.bossHome.x - 3.2, dg.bossHome.z + 1.2, 0.5, 0.85);
+    await placeByHeight('/models/dungeon/chair.glb', dg.bossHome.x - 4.0, dg.bossHome.z + 0.4, 2.8, 1.0);
+    await placeByHeight('/models/dungeon/chair.glb', dg.bossHome.x - 2.4, dg.bossHome.z + 2.1, -0.4, 1.0);
+    await placeByHeight('/models/dungeon/candle_lit.glb', dg.bossHome.x - 3.4, dg.bossHome.z + 1.3, 0, 0.4);
+    await placeByHeight('/models/dungeon/barrel_large.glb', dg.entrance.x + 3.4, dg.entrance.z + 3.6, 0, 1.05);
+    await placeByHeight('/models/dungeon/barrel_small.glb', dg.entrance.x + 4.3, dg.entrance.z + 3.3, 1.2, 0.75);
+    await placeByHeight('/models/dungeon/crates_stacked.glb', dg.entrance.x - 3.6, dg.entrance.z + 4.0, 0.4, 1.35);
+    await placeByHeight('/models/dungeon/rubble_large.glb', dg.bossHome.x + 4.2, dg.bossHome.z - 2.2, 1.1, 1.1);
+    await placeByHeight('/models/dungeon/floor_tile_big_spikes.glb', dg.entrance.x - 5.2, dg.entrance.z + 5.2, 0.3, 1.5);
+  }
+  // ancient-ruin rubble by the pillars
+  for (const b of pillarGroups) {
+    await placeByHeight('/models/dungeon/rubble_half.glb', b.x + 2.3, b.z + 1.6, rand() * 6.28, 0.75);
+    await placeByHeight('/models/dungeon/rubble_large.glb', b.x - 2.6, b.z - 1.3, rand() * 6.28, 1.05);
+  }
+  // inhabited-settlement props (P9.4)
+  const PROPS = [
+    ['MarketStand_1', 61, -27.5, 2.7, 2.4], ['MarketStand_2', 71, -27.5, Math.PI + 0.3, 2.4],
+    ['Blacksmith', 76, -55, 0.5, 3.6], ['Stable', 52, -56, Math.PI, 3.0],
+    ['Well', 66, -49, 0, 1.4], ['Well', 6.8, 80, 1.2, 1.4], ['Well', 185, -184, 0.6, 1.4], ['Well', -18, -45, 2.2, 1.4],
+    ['Cart', 58.5, -33, 1.1, 1.6], ['Cart', -20, -42, 2.4, 1.6], ['Cart', 9.5, 80, -0.8, 1.6],
+    ['Gazebo', 57, -46, 0.7, 3.8], ['Mill', 33, 43, 0.95, 5.6],
+    ['Bench_1', 63, -47, 1.4, 0.85], ['Bench_1', -4.2, 80.6, 2.9, 0.85], ['Bench_1', 4.0, 85.2, -2.4, 0.85], ['Bench_1', -9, -46, 0.9, 0.85],
+  ];
+  for (const [n, x, z, r, h] of PROPS) await placeByHeight(`/models/village/${n}.glb`, x, z, r, h);
+  // stable paddock + camp fence lines
+  for (let i = 0; i < 5; i++) await placeByHeight('/models/village/Fence.glb', 47.5 + i * 2.35, -50.5, 0, 1.05);
+  for (let i = 0; i < 3; i++) await placeByHeight('/models/village/Fence.glb', 58.5, -50.5 - i * 2.35, Math.PI / 2, 1.05);
+  for (let i = 0; i < 3; i++) await placeByHeight('/models/village/Fence.glb', -6.5 + i * 2.35, 71.5, 0.15, 1.05);
+  // forest undergrowth — instanced scatter (P9.4)
+  function dressFreeSpot(x, z) {
+    if (Math.hypot(x, z - 82) < 7) return false;
+    for (const b of BUILDINGS) if (Math.abs(x - b.x) < b.w / 2 + 1.8 && Math.abs(z - b.z) < b.d / 2 + 1.8) return false;
+    if (distToRoad(x, z) < 2.6) return false;
+    for (const dg of DUNGEONS) if (Math.abs(x - dg.x) < dg.w / 2 + 2 && Math.abs(z - dg.z) < dg.d / 2 + 2) return false;
+    return heightAt(x, z) >= waterLevelAt(x, z) - 0.05;
+  }
+  {
+    const bushByUrl = new Map();
+    let placedB = 0, tries = 0;
+    while (placedB < 150 && tries++ < 1400) {
+      const x = rand() * 520 - 260, z = rand() * 520 - 260;
+      if (!dressFreeSpot(x, z)) continue;
+      const snowy = z < -72 || heightAt(x, z) > 7.5;
+      const url = snowy ? '/models/nature/Bush_Snow_1.glb' : (rand() < 0.22 ? '/models/nature/BushBerries_1.glb' : '/models/nature/Bush_1.glb');
+      if (!bushByUrl.has(url)) bushByUrl.set(url, []);
+      bushByUrl.get(url).push({ x, z, rotY: rand() * 6.28, k: 0, h: 1.05 + rand() * 0.55 });
+      placedB++;
+    }
+    for (const [url, list] of bushByUrl) {
+      const [src, box] = await Promise.all([loadGLBScene(url), gltfBox(url)]);
+      if (!src || !box) continue;
+      instancePlacements(src, box, list.map(pl => ({ ...pl, k: pl.h / Math.max(0.1, box.h) })), false);
+    }
+    const flowerPls = [];
+    let placedF = 0; tries = 0;
+    while (placedF < 90 && tries++ < 900) {
+      const x = rand() * 460 - 230, z = rand() * 300 - 140;
+      if (z < -62 || heightAt(x, z) > 6 || !dressFreeSpot(x, z)) continue;
+      flowerPls.push({ x, z, rotY: rand() * 6.28, k: 0, h: 0.42 + rand() * 0.3 });
+      placedF++;
+    }
+    const url = '/models/nature/Flowers.glb';
+    const [src, box] = await Promise.all([loadGLBScene(url), gltfBox(url)]);
+    if (src && box && flowerPls.length) instancePlacements(src, box, flowerPls.map(pl => ({ ...pl, k: pl.h / Math.max(0.1, box.h) })), false);
   }
   ASSET_READY.resolve();
 })();
@@ -2528,10 +2649,12 @@ function prepRigMaterials(model, cfg) {
 function attachRig(e, cfg) {
   if (e.rig || e.rigPending) return;
   e.rigPending = true;
+  const tok = (e.rigToken = (e.rigToken || 0) + 1);
   loadGLB(cfg.url).then(gltf => {
     e.rigPending = false;
-    if (!gltf || !e.group.parent) return;
+    if (!gltf || !e.group.parent || e.rigToken !== tok) return;
     const model = SkeletonUtils.clone(gltf.scene);
+    model.traverse(o => { if (o.isMesh && /_LOD[1-9]$/.test(o.name)) o.visible = false; });
     model.updateWorldMatrix(true, true);
     const fwd = (cfg.fwd !== undefined) ? cfg.fwd : calibForwardYaw(model);
     // scale calibration from POSED true bounds (cached per URL)
@@ -2592,6 +2715,7 @@ function attachRig(e, cfg) {
         if (!wg || !e.rig) return;
         const wm = SkeletonUtils.clone(wg.scene);
         const att = WEAPON_ATTACH[wname] || WEAPON_ATTACH.sword_1handed;
+        if (cfg.weaponScale) wm.scale.setScalar(cfg.weaponScale);
         wm.position.set(...(att.pos || [0, 0, 0]));
         wm.rotation.set(...(att.rot || [0, 0, 0]));
         if (side === 'L') wm.rotation.y += Math.PI;
@@ -2602,36 +2726,235 @@ function attachRig(e, cfg) {
     };
     attachWeapon(handR, cfg.weaponR, 'R');
     attachWeapon(handL, cfg.weaponL, 'L');
-    // Thornback adaptation: bone spikes along the spine (model is already a beast;
-    // thorns + dark hide make it the Thornback, not a plain dinosaur)
-    if (cfg.spikes) {
-      const spineBones = [];
-      model.traverse(o => { if (o.isBone && /spine|chest|hips|neck/i.test(o.name)) spineBones.push(o); });
-      const spikeM = new THREE.MeshStandardMaterial({ color: 0xd8cfb8, roughness: 0.85 });
-      const spikeGeo = new THREE.ConeGeometry(0.09 * k * cfg.height, 0.5 * k * cfg.height, 6);
-      for (const b of spineBones.slice(0, 4)) {
-        for (let i = 0; i < 2; i++) {
-          const sp = new THREE.Mesh(spikeGeo, spikeM);
-          sp.castShadow = true;
-          sp.position.set(0, 0.02, (i - 0.5) * 0.22 * k * cfg.height);
-          sp.rotation.x = -0.5;
-          b.add(sp);
-        }
-      }
-    }
+    if (cfg.dress) dressMonsterRig(e);
   });
 }
+// ── P9 monster identity dressing: bone-anchored custom geometry + materials ──
+function findBone(model, name) { return findBoneDeep(model, o => o.isBone && normBoneName(o) === name); }
+function boneModelPos(model, bone) {
+  model.updateWorldMatrix(true, true);
+  const p = new THREE.Vector3();
+  bone.getWorldPosition(p);
+  return model.worldToLocal(p);
+}
+function boneAnchor(model, bone, modelPos, modelQuat, obj) {
+  model.updateWorldMatrix(true, true);
+  const rel = new THREE.Matrix4().copy(model.matrixWorld).invert().multiply(bone.matrixWorld);
+  const inv = rel.clone().invert();
+  obj.position.copy(modelPos.clone().applyMatrix4(inv));
+  const relQ = new THREE.Quaternion().setFromRotationMatrix(rel);
+  obj.quaternion.copy((modelQuat || new THREE.Quaternion()).clone().premultiply(relQ.invert()));
+  bone.add(obj);
+  return obj;
+}
+function dressMesh(geo, material, x = 0, y = 0, z = 0) {
+  const m = new THREE.Mesh(geo, material);
+  m.position.set(x, y, z);
+  m.castShadow = true; m.receiveShadow = true;
+  return m;
+}
+function dressThornback(e) {
+  const rig = e.rig, model = rig.model, k = rig.k;
+  const szU = measureSkinnedBox(model).getSize(new THREE.Vector3()).divideScalar(k);
+  const u = szU.y;
+  const dress = (rig.dress = {});
+  const barkM1 = texMat(barkTex, 0x77603f, 1, { bump: 0.8 });
+  const barkM2 = texMat(barkTex, 0x54432b, 1, { bump: 0.8 });
+  const thornM = mat(0xd8cfb8, 0.8);
+  const crystalM = new THREE.MeshStandardMaterial({ color: 0x571f08, emissive: 0xff5a1a, emissiveIntensity: 2.2, roughness: 0.35 });
+  dress.crystalMat = crystalM; dress.crystals = [];
+  const chainNames = ['hips', 'body', 'torso', 'shoulders', 'neck'];
+  const chainBones = chainNames.map(n => findBone(model, n)).filter(Boolean);
+  const pts = chainBones.map(b => boneModelPos(model, b)).sort((a, b) => a.z - b.z);
+  if (pts.length < 2) return;
+  const boneFor = (p) => {
+    let best = chainBones[0], bd = 1e9;
+    for (const b of chainBones) { const d = boneModelPos(model, b).distanceTo(p); if (d < bd) { bd = d; best = b; } }
+    return best;
+  };
+  const pAt = (t) => {
+    const ft = t * (pts.length - 1), i0 = Math.min(pts.length - 2, Math.floor(ft)), fr = ft - i0;
+    return pts[i0].clone().lerp(pts[i0 + 1], fr);
+  };
+  const N = 6;
+  for (let i = 0; i < N; i++) {
+    const t0 = 0.08 + (i / N) * 0.8, t1 = 0.08 + ((i + 1) / N) * 0.8;
+    const pa = pAt(t0), pb = pAt(t1);
+    const mid = pa.clone().add(pb).multiplyScalar(0.5);
+    const dir = pb.clone().sub(pa);
+    const segLen = dir.length() || szU.z / N;
+    const backY = szU.y * (0.30 - Math.abs(t0 - 0.5) * 0.10);
+    const pos = mid.clone(); pos.y += backY;
+    const quat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), dir.clone().negate(), new THREE.Vector3(0, 1, 0)));
+    const g = new THREE.Group();
+    const bw = szU.x * (0.37 - Math.abs(t0 - 0.45) * 0.13);
+    const bt = szU.y * 0.035, bl = segLen * 1.3;
+    const plate = dressMesh(new THREE.BoxGeometry(bw, bt, bl), i % 2 ? barkM2 : barkM1);
+    plate.rotation.y = (i % 2 ? 1 : -1) * 0.05;
+    g.add(plate);
+    const thornGeo = new THREE.ConeGeometry(bw * 0.10, szU.y * 0.15, 6);
+    for (const sx of [-0.28, 0.28]) {
+      const th = dressMesh(thornGeo, thornM, sx * bw, bt * 0.4 + szU.y * 0.055, -bl * 0.16);
+      th.rotation.set(-0.55, 0, sx * 0.5);
+      g.add(th);
+    }
+    boneAnchor(model, boneFor(mid), pos, quat, g);
+    if (i < N - 1) {
+      const cp = pAt((t0 + t1) / 2); cp.y += backY * 0.90;
+      const cry = dressMesh(new THREE.OctahedronGeometry(szU.y * 0.045), crystalM);
+      cry.castShadow = false;
+      cry.scale.set(1, 2.1, 1);
+      cry.rotation.set(0.4, i * 1.3, 0.25);
+      boneAnchor(model, boneFor(cp), cp, quat, cry);
+      dress.crystals.push(cry);
+    }
+  }
+  const head = findBone(model, 'head');
+  if (head) {
+    const headP = boneModelPos(model, head);
+    const eyeM = mat(0x201004, 0.4, 0, 0xffb03a, 2.6);
+    const iq = new THREE.Quaternion();
+    for (const sx of [-1, 1]) {
+      const eye = dressMesh(new THREE.SphereGeometry(u * 0.024, 10, 8), eyeM);
+      eye.castShadow = false;
+      boneAnchor(model, head, headP.clone().add(new THREE.Vector3(sx * u * 0.105, u * 0.035, u * 0.115)), iq, eye);
+      const horn = dressMesh(new THREE.ConeGeometry(u * 0.028, u * 0.17, 6), thornM);
+      boneAnchor(model, head, headP.clone().add(new THREE.Vector3(sx * u * 0.13, u * 0.15, -u * 0.05)), new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.85, 0, sx * 0.35)), horn);
+    }
+    const brow = dressMesh(new THREE.BoxGeometry(u * 0.20, u * 0.045, u * 0.07), barkM2);
+    boneAnchor(model, head, headP.clone().add(new THREE.Vector3(0, u * 0.085, u * 0.12)), new THREE.Quaternion().setFromEuler(new THREE.Euler(0.25, 0, 0)), brow);
+    const jaw = dressMesh(new THREE.BoxGeometry(u * 0.17, u * 0.05, u * 0.24), barkM1);
+    boneAnchor(model, head, headP.clone().add(new THREE.Vector3(0, -u * 0.085, u * 0.10)), new THREE.Quaternion().setFromEuler(new THREE.Euler(0.12, 0, 0)), jaw);
+  }
+}
+function dressCorruptKnight(e) {
+  const rig = e.rig, model = rig.model, k = rig.k;
+  const szU = measureSkinnedBox(model).getSize(new THREE.Vector3()).divideScalar(k);
+  const u = szU.y;
+  const dress = (rig.dress = {});
+  const steelM = new THREE.MeshStandardMaterial({ color: 0x474d5e, metalness: 0.72, roughness: 0.52 });
+  const darkSteelM = new THREE.MeshStandardMaterial({ color: 0x2e3240, metalness: 0.6, roughness: 0.62 });
+  const crackM = new THREE.MeshStandardMaterial({ color: 0x1c0d04, emissive: 0xff6a2a, emissiveIntensity: 2.3, roughness: 0.5 });
+  dress.crackMat = crackM;
+  const iq = new THREE.Quaternion();
+  const chest = findBone(model, 'chest') || findBone(model, 'spine');
+  if (chest) {
+    const cp = boneModelPos(model, chest);
+    const g = new THREE.Group();
+    const plate = dressMesh(new THREE.BoxGeometry(u * 0.33, u * 0.36, u * 0.045), steelM);
+    plate.rotation.x = 0.06;
+    g.add(plate);
+    g.add(dressMesh(new THREE.BoxGeometry(u * 0.37, u * 0.07, u * 0.05), darkSteelM, 0, u * 0.16, -u * 0.004));
+    g.add(dressMesh(new THREE.BoxGeometry(u * 0.33, u * 0.36, u * 0.04), darkSteelM, 0, 0, -u * 0.27));
+    const crackGeo = new THREE.BoxGeometry(u * 0.012, u * 0.13, u * 0.01);
+    for (const [cx, cy, rz] of [[-0.09, 0.10, 0.5], [0.02, 0.02, -0.4], [0.10, -0.08, 0.9], [-0.04, -0.13, 0.2], [0.07, 0.13, 1.2], [-0.12, -0.03, -0.8]]) {
+      const cr = dressMesh(crackGeo, crackM, cx * u, cy * u, u * 0.026);
+      cr.castShadow = false;
+      cr.rotation.z = rz; cr.scale.set(1, 0.7 + Math.abs(cx) * 3, 1);
+      g.add(cr);
+    }
+    boneAnchor(model, chest, cp.clone().add(new THREE.Vector3(0, u * 0.01, u * 0.145)), iq, g);
+  }
+  for (const side of ['l', 'r']) {
+    const ua = findBone(model, 'upperarm' + side);
+    if (!ua) continue;
+    const p = boneModelPos(model, ua);
+    const sgn = side === 'l' ? -1 : 1;
+    const pau = dressMesh(new THREE.SphereGeometry(u * 0.115, 12, 9), steelM);
+    pau.scale.set(1.15, 0.72, 1.15);
+    boneAnchor(model, ua, p.clone().add(new THREE.Vector3(sgn * u * 0.045, u * 0.055, 0)), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, sgn * 0.45)), pau);
+  }
+  const head = findBone(model, 'head');
+  if (head) {
+    const hp = boneModelPos(model, head);
+    const eyeM = mat(0x1c0800, 0.4, 0, 0xff7a2a, 2.8);
+    for (const sx of [-1, 1]) {
+      const eye = dressMesh(new THREE.SphereGeometry(u * 0.016, 8, 6), eyeM);
+      eye.castShadow = false;
+      boneAnchor(model, head, hp.clone().add(new THREE.Vector3(sx * u * 0.045, u * 0.012, u * 0.082)), iq, eye);
+    }
+    const crest = dressMesh(new THREE.BoxGeometry(u * 0.018, u * 0.13, u * 0.24), mat(0x3a1418, 0.9));
+    boneAnchor(model, head, hp.clone().add(new THREE.Vector3(0, u * 0.155, -u * 0.03)), new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.15, 0, 0)), crest);
+  }
+  const spine = findBone(model, 'spine');
+  if (spine) {
+    const sp = boneModelPos(model, spine);
+    const capeM = new THREE.MeshStandardMaterial({ color: 0x2a1418, roughness: 1, side: THREE.DoubleSide });
+    const capeGeo = new THREE.PlaneGeometry(u * 0.40, u * 0.60, 4, 6);
+    const pp = capeGeo.attributes.position;
+    for (let vi = 0; vi < pp.count; vi++) { const y = pp.getY(vi); if (y < -u * 0.24) pp.setY(vi, y + Math.abs(Math.sin(pp.getX(vi) * 40)) * u * 0.05); }
+    capeGeo.computeVertexNormals();
+    const holder = new THREE.Group();
+    const cape = dressMesh(capeGeo, capeM, 0, -u * 0.30, 0);
+    holder.add(cape);
+    boneAnchor(model, spine, sp.clone().add(new THREE.Vector3(0, u * 0.06, -u * 0.165)), new THREE.Quaternion().setFromEuler(new THREE.Euler(0.16, 0, 0)), holder);
+    dress.cape = holder;
+  }
+  const scorch = new THREE.Mesh(new THREE.CircleGeometry(1.15, 26), new THREE.MeshBasicMaterial({ color: 0x0a0705, transparent: true, opacity: 0.5, depthWrite: false }));
+  scorch.rotation.x = -Math.PI / 2; scorch.position.y = 0.03;
+  rig.wrap.add(scorch);
+  const sm = new THREE.MeshBasicMaterial({ color: 0xff5a1a, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.85, 1.08, 26), sm);
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.045;
+  rig.wrap.add(ring);
+  dress.scorchMat = sm;
+}
+function dressWraith(e) {
+  const rig = e.rig, model = rig.model, k = rig.k;
+  const szU = measureSkinnedBox(model).getSize(new THREE.Vector3()).divideScalar(k);
+  const u = szU.y;
+  const dress = (rig.dress = {});
+  for (const m of rig.mats) { m.transparent = true; m.opacity = 0.6; m.depthWrite = false; if (m.emissive) m.emissive.setHex(0x2c1654); }
+  const iq = new THREE.Quaternion();
+  const hips = findBone(model, 'hips');
+  if (hips) {
+    const hp = boneModelPos(model, hips);
+    const cloakM = new THREE.MeshStandardMaterial({ color: 0x170d2b, emissive: 0x2a1450, emissiveIntensity: 0.7, roughness: 0.9, transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false });
+    const cloak = dressMesh(new THREE.CylinderGeometry(u * 0.17, u * 0.36, u * 0.55, 14, 1, true), cloakM);
+    cloak.castShadow = false;
+    boneAnchor(model, hips, hp.clone().add(new THREE.Vector3(0, -u * 0.20, 0)), iq, cloak);
+    dress.cloak = cloak;
+  }
+  const head = findBone(model, 'head');
+  if (head) {
+    const hp = boneModelPos(model, head);
+    const eyeM = mat(0x0d0618, 0.3, 0, 0xb47aff, 3.0);
+    for (const sx of [-1, 1]) {
+      const eye = dressMesh(new THREE.SphereGeometry(u * 0.015, 8, 6), eyeM);
+      eye.castShadow = false;
+      boneAnchor(model, head, hp.clone().add(new THREE.Vector3(sx * u * 0.042, u * 0.01, u * 0.075)), iq, eye);
+    }
+  }
+  dress.wisps = [];
+  for (let i = 0; i < 4; i++) {
+    const w = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0x9a6aff, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+    w.scale.set(0.55, 0.55, 1);
+    rig.wrap.add(w);
+    dress.wisps.push(w);
+  }
+}
+function dressMonsterRig(e) {
+  const kind = e.rig.cfg.dress;
+  try {
+    if (kind === 'thornback') dressThornback(e);
+    else if (kind === 'corruptKnight') dressCorruptKnight(e);
+    else if (kind === 'wraith') dressWraith(e);
+  } catch (err) { console.warn('[p9] monster dressing failed:', kind, err); }
+}
+
 const RIG_CFG = {
   mage: { url: '/models/characters/mage.glb', height: 1.64, weaponR: 'staff', atkClip: '2H_Melee_Attack_Chop' },
   knight: { url: '/models/characters/knight.glb', height: 1.68, weaponR: 'sword_1handed', weaponL: 'shield_round', atkClip: '1H_Melee_Attack_Chop' },
   rogue: { url: '/models/characters/rogue.glb', height: 1.62, weaponR: 'sword_1handed', atkClip: '1H_Melee_Attack_Chop' },
   barbarian: { url: '/models/characters/barbarian.glb', height: 1.71, weaponR: 'axe_2handed', atkClip: '2H_Melee_Attack_Chop' },
-  skeleton_warrior: { url: '/models/characters/skeleton_warrior.glb', height: 1.98, weaponR: 'sword_1handed', weaponL: 'shield_round', atkClip: '1H_Melee_Attack_Chop', deathClip: 'Death_A', castClip: '1H_Melee_Attack_Chop', locoTable: [['Idle', 0.5, 1], ['Walking_A', 0.5, 3.4], ['Running_A', 3.4, 1e9]] },
-  skeleton_mage: { url: '/models/characters/skeleton_mage.glb', height: 1.84, atkClip: 'Spellcast_Shoot', deathClip: 'Death_A', tint: 0xaebfd4, emissive: 0x16283d, emissiveI: 0.5, locoTable: [['Idle_Combat', 0.5, 1], ['Walking_A', 0.5, 3.4], ['Running_A', 3.4, 1e9]] },
-  triceratops: { url: '/models/creatures/Triceratops.glb', height: 7.2, fit: 'length', tint: 0x9a8a72, spikes: true, atkClip: 'Triceratops_Attack', deathClip: 'Triceratops_Death', locoTable: [['Triceratops_Idle', 0.5, 1], ['Triceratops_Walk', 0.5, 3.4], ['Triceratops_Run', 3.4, 1e9]] },
+  skeleton_warrior: { url: '/models/characters/skeleton_warrior.glb', height: 1.98, weaponR: 'sword_2handed', weaponScale: 1.3, weaponL: 'shield_round', atkClip: '1H_Melee_Attack_Chop', deathClip: 'Death_A', castClip: '1H_Melee_Attack_Chop', dress: 'corruptKnight', locoTable: [['Idle', 0.5, 1], ['Walking_A', 0.5, 3.4], ['Running_A', 3.4, 1e9]] },
+  skeleton_mage: { url: '/models/characters/skeleton_mage.glb', height: 1.84, atkClip: 'Spellcast_Shoot', deathClip: 'Death_A', tint: 0xaebfd4, emissive: 0x16283d, emissiveI: 0.5, dress: 'wraith', hover: 0.5, locoTable: [['Idle_Combat', 0.5, 1], ['Walking_A', 0.5, 3.4], ['Running_A', 3.4, 1e9]] },
+  triceratops: { url: '/models/creatures/Triceratops.glb', height: 7.2, fit: 'length', tint: 0x9a8a72, atkClip: 'Triceratops_Attack', deathClip: 'Triceratops_Death', dress: 'thornback', locoTable: [['Triceratops_Idle', 0.5, 1], ['Triceratops_Walk', 0.5, 3.4], ['Triceratops_Run', 3.4, 1e9]] },
   fox: { url: '/models/creatures/Fox.glb', height: 0.55, labelOff: 0.5 },
   wolf: { url: '/models/creatures/Wolf.glb', height: 0.85, labelOff: 0.55 },
-  hound: { url: '/models/creatures/Wolf.glb', height: 0.8, tint: 0xb08a5e, labelOff: 0.55 },
+  hound: { url: '/models/creatures/Husky.glb', height: 0.8, tint: 0xe6d3b8, labelOff: 0.55 },
+  cat: { url: '/models/creatures/Cat.glb', height: 0.48, labelOff: 0.45, atkClip: 'attack', callClip: 'call', deathClip: 'death', altIdle: 'idle_alt', locoTable: [['idle', 0, 0.4], ['walk', 0.4, 3.2], ['run', 3.2, 1e9]] },
+  owl: { url: '/models/creatures/Owl.glb', height: 0.6, labelOff: 0.5, atkClip: 'attack', callClip: 'call', deathClip: 'death', altIdle: 'idle_alt', locoTable: [['idle', 0, 0.8], ['walk', 0.8, 2.4], ['fly', 2.4, 1e9]] },
   deer: { url: '/models/creatures/Deer.glb', height: 1.15, labelOff: 0.6 },
   stag: { url: '/models/creatures/Stag.glb', height: 1.35, emissive: 0x24425e, emissiveI: 0.55, labelOff: 0.65 },
 };
@@ -2797,12 +3120,24 @@ function animateRigMonster(e, dt, t) {
   rig.mixer.update(dt);
   rigTickStops(e, dt);
   rigApplyFlash(e);
+  if (cfg.hover) {
+    const hov = e.dead ? 0.1 : cfg.hover;
+    rig.wrap.position.y = hov + Math.sin(t * 2.2 + (e.animSeed || 0)) * 0.07;
+  }
+  const dr = rig.dress;
+  if (dr && !e.dead) {
+    if (dr.crystalMat) dr.crystalMat.emissiveIntensity = 2.1 + Math.sin(t * 3.1 + (e.animSeed || 0)) * 0.8;
+    if (dr.crackMat) dr.crackMat.emissiveIntensity = 2.2 + Math.sin(t * 5.3 + (e.animSeed || 0)) * 0.5;
+    if (dr.scorchMat) dr.scorchMat.opacity = 0.26 + Math.sin(t * 4.3 + (e.animSeed || 0)) * 0.1;
+    if (dr.cape) dr.cape.rotation.x = 0.16 + Math.sin(t * 2.7 + (e.animSeed || 0)) * 0.05 - Math.min(0.14, (e.speedNow || 0) * 0.03);
+    if (dr.wisps) dr.wisps.forEach((w, i) => { const a = t * 1.7 + i * 1.7; w.position.set(Math.cos(a) * 0.85, 1.0 + Math.sin(t * 2.3 + i * 2.1) * 0.25, Math.sin(a) * 0.85); });
+  }
   e.lastState = st;
 }
 function animateRigPet(e, dt, t) {
-  const rig = e.rig;
+  const rig = e.rig, cfg = rig.cfg;
   if (e.downed) {
-    if (rig.loco !== '__dead') { rigPlayOnce(e, 'Death', 0.15, true); rig.loco = '__dead'; }
+    if (rig.loco !== '__dead') { rigPlayOnce(e, cfg.deathClip || 'Death', 0.15, true); rig.loco = '__dead'; }
   } else if (rig.hold) {
     rig.hold = false;
     if (rig.once && rig.actions[rig.once]) rig.actions[rig.once].fadeOut(0.15);
@@ -2810,8 +3145,21 @@ function animateRigPet(e, dt, t) {
     rig.mixer.update(dt);
   } else if (!rigUpdateOnce(e, dt)) {
     const sp = e.speedNow || 0;
-    const clip = sp < 0.4 ? 'Idle' : sp < 3.2 ? 'Walk' : 'Gallop';
-    rigSetLoco(e, rig.actions[clip] ? clip : 'Idle', sp < 0.4 ? 1 : clamp(sp / (sp < 3.2 ? 1.8 : 4.2), 0.7, 1.35), dt);
+    if (e.wantAtk && cfg.atkClip && rig.actions[cfg.atkClip]) { e.wantAtk = false; rigPlayOnce(e, cfg.atkClip, 0.08); }
+    else if (e.wantCall && cfg.callClip && rig.actions[cfg.callClip]) { e.wantCall = false; rigPlayOnce(e, cfg.callClip, 0.12); }
+    else if (cfg.altIdle && sp < 0.4 && rig.actions[cfg.altIdle]) {
+      rig.idleT = (rig.idleT || 0) + dt;
+      if (rig.idleT > 9) { rig.idleT = 0; rigPlayOnce(e, cfg.altIdle, 0.4); }
+      else rigSetLoco(e, cfg.locoTable ? cfg.locoTable[0][0] : 'Idle', 1, dt);
+    } else if (cfg.locoTable) {
+      rig.idleT = 0;
+      let clip = cfg.locoTable[cfg.locoTable.length - 1][0], rate = 1;
+      for (const [n, lo, hi] of cfg.locoTable) { if (sp >= lo && sp < hi) { clip = n; rate = sp < 0.4 ? 1 : clamp(sp / ((lo + hi) / 2 || 1), 0.8, 1.3); break; } }
+      rigSetLoco(e, rig.actions[clip] ? clip : cfg.locoTable[0][0], rate, dt);
+    } else {
+      const clip = sp < 0.4 ? 'Idle' : sp < 3.2 ? 'Walk' : 'Gallop';
+      rigSetLoco(e, rig.actions[clip] ? clip : 'Idle', sp < 0.4 ? 1 : clamp(sp / (sp < 3.2 ? 1.8 : 4.2), 0.7, 1.35), dt);
+    }
   }
   rig.mixer.update(dt);
   rigTickStops(e, dt);
@@ -3037,8 +3385,16 @@ function syncPlayers(list, selfId) {
       e.group.position.set(p.x, p.y, p.z);
       scene.add(e.group);
       playerEnts.set(p.id, e);
-      attachRig(e, RIG_CFG[['mage', 'knight', 'rogue', 'barbarian'][Math.abs(p.id) % 4]]);
     }
+    const wantCls = CLASSES.includes(p.cls) ? p.cls : CLASSES[Math.abs(p.id) % 4];
+    if (e.rigKey !== wantCls) {
+      e.rigToken = (e.rigToken || 0) + 1;
+      if (e.rig) { e.group.remove(e.rig.wrap); e.rig = null; }
+      e.rigPending = false;
+      for (const ch of e.group.children) { if (ch === e.bar || ch.isSprite) continue; ch.visible = true; }
+      e.rigKey = wantCls;
+    }
+    if (!e.rig && !e.rigPending) attachRig(e, RIG_CFG[wantCls]);
     e.tx = p.x; e.ty = p.y; e.tz = p.z; e.tyaw = p.yaw; e.targetPitch = p.pitch;
     e.netState = p.anim; e.downed = p.downed; e.crouchNow = p.crouch; e.hpRatio = p.hp / p.maxHp;
     e.cyaw = p.cyaw; e.aiming = !!p.aiming; e.grounded = p.grounded; e.swimming = !!p.swimming;
@@ -3871,7 +4227,7 @@ function connect(name, room) {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   ws = new WebSocket(`${proto}://${location.host}`);
   $('connStatus').textContent = 'Connecting to Velhaven server…';
-  ws.onopen = () => ws.send(JSON.stringify({ type: 'join', name, room }));
+  ws.onopen = () => ws.send(JSON.stringify({ type: 'join', name, room, cls: selClass }));
   ws.onmessage = ev => {
     let msg;
     try { msg = JSON.parse(ev.data); } catch { return; }
@@ -3996,8 +4352,8 @@ function handleEvent(ev) {
     case 'petBond': if (ev.playerId === selfId) { addFeed(`🐾 ${ev.name} the ${ev.kind} joins your road! ${ev.ability} (E muse)`, 'good'); audio.mission(); } break;
     case 'petMode': if (ev.playerId === selfId) addFeed(`🐾 ${ev.name} — ${ev.mode === 'follow' ? 'following you' : ev.mode === 'stay' ? 'staying put' : 'fighting beside you'} (X to change)`, ''); break;
     case 'petDown': addFeed(`🐾 ${ev.name} is down! ${ev.by ? ev.by + ', press' : 'Press'} Y near your warden to call them back.`, 'bad'); break;
-    case 'petBack': if (ev.playerId === selfId) { addFeed(`🐾 ${ev.name} is at your side again.`, 'good'); audio.revive(); } break;
-    case 'petHit': spawnBurst(ev.x, ev.y, ev.z, 0xffe9b8, 6, 2, 0.4, 0.12, -2); break;
+    case 'petBack': if (ev.playerId === selfId) { addFeed(`🐾 ${ev.name} is at your side again.`, 'good'); audio.revive(); } const pbE = petEnts.get(ev.petId); if (pbE) pbE.wantCall = true; break;
+    case 'petHit': spawnBurst(ev.x, ev.y, ev.z, 0xffe9b8, 6, 2, 0.4, 0.12, -2); { const phE = petEnts.get(ev.petId); if (phE) phE.wantAtk = true; } break;
     case 'bossWake': addFeed(`⚠ ${ev.name} wakes!`, 'bad'); audio.alert(); fovKick = 1; trauma = Math.min(1, trauma + 0.2);
       bossWatch = { name: ev.name, x: ev.x, z: ev.z, t: 10 }; break;
     case 'join': addFeed(`👋 ${ev.name} entered the world.`, ''); break;
@@ -4468,6 +4824,9 @@ window.__emberfall = {
   get state() { return { camYaw, camPitch, firstPerson, lockId, camZoomOff, camPresetDist: Math.round(camPresetDist * 100) / 100, localPos: { x: localPos.x, y: localPos.y, z: localPos.z }, aimBlend }; },
   setCamYaw(v) { camYaw = v; }, setLocked(v) { locked = v; },
   rigs() { const out = []; for (const e of [...playerEnts.values(), ...monsterEnts.values(), ...guardEnts.values(), ...petEnts.values()]) if (e.rig) out.push({ kind: e.kind || 'player', rig: e.rig, group: e.group }); return out; },
+  stats() { const r = renderer.info; return { calls: r.render.calls, tris: r.render.triangles, points: r.render.points, lines: r.render.lines, geometries: r.memory.geometries, textures: r.memory.textures, programs: r.programs?.length ?? 0 }; },
+  get selClass() { return selClass; },
+  setClass(c) { selectClass(c); },
 };
 
 // ───────────────────────── pause / quality / lobby wiring ─────────────────────────
@@ -4494,6 +4853,96 @@ applyQuality('medium');
 $('muteChk').addEventListener('change', e => audio.setMuted(e.target.checked));
 $('resumeBtn').addEventListener('click', () => { $('pause').classList.add('hidden'); paused = false; requestPlayLock(); });
 $('leaveBtn').addEventListener('click', () => location.reload());
+// ───────────────────────── P9 character selection ─────────────────────────
+const CLASS_DEFS = {
+  mage: { name: 'Mage', role: 'Spellcaster', gear: [['Weapon', 'Apprentice Staff — two-handed chops'], ['Armour', 'Caster robes & hood'], ['Magic', 'Fire · Frost · Healing']], note: 'Fragile up close, devastating at range. Your spells strike where you look.' },
+  knight: { name: 'Knight', role: 'Guardian', gear: [['Weapon', 'Sword & round shield'], ['Armour', 'Plate & great helm'], ['Magic', 'Lightning bulwark']], note: 'Holds the line. The shield turns frontal blows; lightning cracks corrupted armour.' },
+  rogue: { name: 'Rogue', role: 'Shadowblade', gear: [['Weapon', 'Short blade — fast strikes'], ['Armour', 'Leather & hood'], ['Magic', 'Shadow · Pulse']], note: 'Strike fast and slip away. Dodge through danger and circle behind your foe.' },
+  barbarian: { name: 'Barbarian', role: 'Berserker', gear: [['Weapon', 'Greataxe — sweeping chops'], ['Armour', 'Furs & hide'], ['Magic', 'Flame wave · Root']], note: 'Hits like a falling tree. Slow to start, unstoppable once moving.' },
+};
+let selClass = 'mage';
+try { const sc = localStorage.getItem('emberfall.class'); if (CLASSES.includes(sc)) selClass = sc; } catch (e) { /* storage optional */ }
+const preview = { ok: false, tok: 0, model: null, mixer: null, group: null };
+let titleEl = null;
+function previewGearHtml(cls) {
+  const d = CLASS_DEFS[cls];
+  return `<div class="cg-name">${d.name}</div><div class="cg-role">${d.role}</div>` +
+    d.gear.map(([k, v]) => `<div class="cg-row"><span class="cg-k">${k}</span><span>${v}</span></div>`).join('') +
+    `<div class="cg-note">${d.note}</div>`;
+}
+function showPreviewClass(cls) {
+  const tok = ++preview.tok;
+  try { $('charGear').innerHTML = previewGearHtml(cls); } catch (e) {}
+  if (!preview.ok) return;
+  loadGLB(RIG_CFG[cls].url).then(gltf => {
+    if (!gltf || preview.tok !== tok) return;
+    if (preview.model) { preview.scene.remove(preview.model); preview.model.traverse(o => { /* shared geo/mat kept cached */ }); }
+    const model = SkeletonUtils.clone(gltf.scene);
+    model.traverse(o => { if (o.isMesh && /_LOD[1-9]$/.test(o.name)) o.visible = false; });
+    const mixer = new THREE.AnimationMixer(model);
+    const idleClip = gltf.animations.find(a => /(^|\|)idle$/i.test(a.name)) || gltf.animations[0];
+    if (idleClip) { mixer.clipAction(idleClip).play(); mixer.setTime(0.35); }
+    model.updateWorldMatrix(true, true);
+    const sz = measureSkinnedBox(model).getSize(new THREE.Vector3());
+    model.scale.setScalar(1.72 / Math.max(0.05, sz.y));
+    prepRigMaterials(model, {});
+    model.traverse(o => { if (o.isMesh) { o.castShadow = false; } });
+    // weapon(s) on hand bones, same attachment data as gameplay
+    const cfg = RIG_CFG[cls];
+    const addW = (boneName, wname, side) => {
+      if (!wname) return;
+      const bone = findBoneDeep(model, o => o.isBone && boneName.includes(normBoneName(o)));
+      if (!bone) return;
+      loadGLB('/models/weapons/' + wname + '.glb').then(wg => {
+        if (!wg || preview.tok !== tok) return;
+        const wm = SkeletonUtils.clone(wg.scene);
+        const att = WEAPON_ATTACH[wname] || WEAPON_ATTACH.sword_1handed;
+        wm.position.set(...(att.pos || [0, 0, 0]));
+        wm.rotation.set(...(att.rot || [0, 0, 0]));
+        if (side === 'L') wm.rotation.y += Math.PI;
+        bone.add(wm);
+      });
+    };
+    addW(['handslotr', 'handr'], cfg.weaponR, 'R');
+    addW(['handslotl', 'handl'], cfg.weaponL, 'L');
+    const holder = new THREE.Group();
+    holder.add(model);
+    preview.model = holder; preview.mixer = mixer;
+    preview.scene.add(holder);
+  });
+}
+function previewTick(dt) {
+  if (!preview.model) return;
+  preview.model.rotation.y += dt * 0.65;
+  if (preview.mixer) preview.mixer.update(dt);
+  preview.renderer.render(preview.scene, preview.camera);
+}
+function selectClass(cls) {
+  if (!CLASSES.includes(cls)) return;
+  selClass = cls;
+  try { localStorage.setItem('emberfall.class', cls); } catch (e) {}
+  try { document.querySelectorAll('.char-card').forEach(b => b.classList.toggle('sel', b.dataset.cls === cls)); } catch (e) {}
+  showPreviewClass(cls);
+  if (joined) sendAct('setClass', { cls });
+}
+try {
+  titleEl = $('title');
+  const pCanvas = $('charPreview');
+  preview.renderer = new THREE.WebGLRenderer({ canvas: pCanvas, antialias: true, alpha: true });
+  preview.renderer.setPixelRatio(Math.min(typeof devicePixelRatio !== 'undefined' ? devicePixelRatio : 1, 2));
+  preview.renderer.setSize(224, 264, false);
+  preview.scene = new THREE.Scene();
+  preview.camera = new THREE.PerspectiveCamera(34, 224 / 264, 0.1, 50);
+  preview.camera.position.set(1.05, 1.25, 3.3);
+  preview.camera.lookAt(0, 0.92, 0);
+  preview.scene.add(new THREE.HemisphereLight(0xfff2dd, 0x2a2038, 1.15));
+  const key = new THREE.DirectionalLight(0xffe6bb, 2.2); key.position.set(2.5, 4, 3); preview.scene.add(key);
+  const rim = new THREE.PointLight(0xff9a4d, 12, 12); rim.position.set(-2.4, 1.4, -2); preview.scene.add(rim);
+  preview.ok = true;
+  document.querySelectorAll('.char-card').forEach(b => b.addEventListener('click', () => selectClass(b.dataset.cls)));
+} catch (e) { preview.ok = false; }
+selectClass(selClass);
+
 function startPlay(room) {
   audio.init(); audio.uiClick();
   const name = ($('nameInput').value || 'Warden').trim().slice(0, 20) || 'Warden';
@@ -4799,6 +5248,7 @@ function animate() {
   }
   minimapTimer -= dt;
   if (minimapTimer <= 0 && joined && latest) { minimapTimer = 0.16; drawMinimap(latest); }
+  if (preview.ok && titleEl && !titleEl.classList.contains('hidden')) previewTick(dt);
   renderer.render(scene, camera);
 }
 animate();

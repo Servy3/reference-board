@@ -6,6 +6,7 @@
 export const WORLD_SIZE = 560;  // total span; x,z in [-280,280]
 export const WORLD_BOUND = 272; // movement clamp
 export const MAX_PLAYERS = 5;  // hard design limit per map instance
+export const CLASSES = ['mage', 'knight', 'rogue', 'barbarian'];  // selectable heroes (P9.1)
 
 function hash(ix, iz) {
   let h = Math.sin(ix * 127.1 + iz * 311.7) * 43758.5453;
