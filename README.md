@@ -88,3 +88,29 @@ What works today:
 Compiled native/WASM-target builds need a dev machine with the `blood` toolchain + Clang 16+
 (doc 01); interpreted-REPL numbers are benchmarked honestly in doc 06 and rule out per-hit
 REPL bridging — compiled modules are the production path.
+
+## Visual overhaul (2026-12-30)
+
+The client rendering received a complete overhaul (gameplay, server, Blood migration and wire
+protocol unchanged; all prior tests still pass):
+
+- **Characters/monsters** rebuilt as articulated sculpted rigs — jointed knees/elbows/ankles,
+  fingers, sculpted faces (eyes with iris/pupil, brows, nose, mouth, ears, blinking), hair/hoods/
+  helms, layered lathe-built clothing with belts/pouches/waterskins, detailed sword/staff/shield.
+  Thornback gained bark armour plates, curved horns, a hinged jaw with teeth, moss and vines;
+  the Wraith a flowing lathe robe, mask face, skeletal two-segment fingers and a ringed core.
+- **Animation** is blended procedural: walk/run gaits with knee drive, breathing, idle head
+  wander, cast/attack/gather poses, crouch-sneak, cape/hair/scarf lag via a wind-cloth system.
+- **Environment**: sculpted instanced trees (bent trunks, branch skeletons, blob canopies, tiered
+  pines), wind-swayed grass/ferns, flowers, sculpted rocks/stumps/logs; timber-framed and stone
+  houses with shingled roofs, gables, porches, shutters and lanterns; crenellated town walls with
+  portcullis, banners and braziers; detailed bell tower; canvas camp tents and storytelling props.
+- **Materials/lighting**: procedural canvas textures (bark, stone, plaster, shingles, wood, cobble,
+  cloth, emblem) with bump, PMREM environment lighting, tighter soft shadows, richer sky/sun/fog,
+  custom animated pond shader, sprint FOV kick, and a detailed first-person rig (gripping hand,
+  raised casting hand with charge orb).
+
+**Graphics showcase:** append `?shot=player|thornback|knight|wraith|camp|forest|ashwick|velhaven|combat|firstperson`
+to the game URL for staged fixed-camera views of every subject (great for screenshots/QA).
+Details, the before-state audit, honest environment limitations, and the Blender/GLB asset
+pipeline plan live in `docs/visual-overhaul/`.
