@@ -1,2 +1,67 @@
-# reference-board
-Reference board website
+# EMBERFALL — a cinematic magical survival game (first playable prototype)
+
+An original stylised animated-fantasy survival game: explore a dangerous kingdom, hunt the
+monsters a magical disaster made of its rulers, survive hunger/thirst/cold — and try not to get
+caught by the Crown that brands you a fugitive. **Solo or cooperative, strictly up to 5 players
+per world instance.**
+
+> Visual direction is inspired, broadly, by the rich stylised look of animated fantasy films such
+> as *Spellbound* (2024). Every character, creature, place and asset here is original.
+
+## ▶ Play it
+```bash
+npm install
+npm run build     # build the Three.js client into dist/
+npm start         # authoritative game server (serves the client + WebSocket co-op)
+# open http://localhost:3000
+```
+Share the room code with up to 4 friends (max 5 in a world — the server rejects a 6th join).
+Or press **Play Solo**. Headphones recommended 🔊 (procedural adaptive music & sound).
+
+## 🎮 Controls
+| Input | Action |
+|---|---|
+| WASD / mouse | Move & look |
+| **LMB** / **RMB** | Melee ⚔️ / Fireball 🔥 |
+| **Q** 💚 heal · **R** ❄️ frost · **T** ⚡ lightning | Spells (mana + cooldowns) |
+| **E** | Gather, talk, read, revive (hold near a downed ally) |
+| **F** eat · **B** drink · **1** potion · **4** mana tonic | Survival items |
+| **Shift** sprint · **C** crouch (stealth) | Stamina / hiding from guards |
+| **V** | Switch **first-person ⇄ third-person** (both fully playable) |
+| **Wheel** | Third-person camera zoom |
+| **I** | Satchel, inventory & crafting |
+| **Esc** pause · **M** mute | Quality settings etc. |
+
+## ✨ What's in the prototype
+- Connected region: Emberfall survivor camp, Thornwood forest, abandoned Ashwick & the Hollow
+  Bell tower, walled Velhaven (guards, market, wanted system ★1–5), Mirrorwater Pond, snowy Ruins.
+- Three monsters with distinct AI & weaknesses — Thornback, Corrupted Knight, Hollow Wraith —
+  plus town guards who patrol, pursue and capture you.
+- Survival: health, stamina, hunger, thirst, warmth, mana, blade durability. Gathering & crafting
+  (potions, meals, disguise cloak, blade repair, Frost unlock), monster loot.
+- Mission **"What the Bell Broke"** — investigate Ashwick, recover 3 Bell Crystals, slay the
+  Thornback, defeat the Corrupted Knight Captain, ring the Bell Shard to earn Lightning.
+- Day/night cycle, fog, snow, fireflies, cinematic colour grading, adaptive synth audio, minimap.
+- Real authoritative multiplayer (Node/WebSockets): shared mission, synced monsters/loot,
+  downed-and-revive co-op. 🎛 Graphics quality: Low/Medium/High in the pause menu.
+
+## 📚 Design blueprint (the full brief, honestly scoped)
+- [`docs/01-game-design-document.md`](docs/01-game-design-document.md) — story, pillars, systems
+- [`docs/02-technical-architecture.md`](docs/02-technical-architecture.md) — stack evaluation (UE5/Unity/Godot/web) & architecture
+- [`docs/03-visual-direction.md`](docs/03-visual-direction.md) — Spellbound-inspired art direction & rendering pipeline
+- [`docs/04-multiplayer-architecture.md`](docs/04-multiplayer-architecture.md) — 5-player-cap networking design
+- [`docs/05-world-and-systems-design.md`](docs/05-world-and-systems-design.md) — regions, survival, wanted, hunting design
+- [`docs/06-prototype-roadmap.md`](docs/06-prototype-roadmap.md) — what the prototype includes, what's next, honest limitations
+
+## ✅ Tests
+```bash
+npm test                    # socket smoke test: 5 join, the 6th is rejected; movement; snapshot shape
+node test/unit.mjs          # simulation logic: gather, combat, weaknesses, crafting, mission, wanted, revive
+```
+
+## ⚠️ Honest scope
+This is the **first playable prototype** (browser/Three.js + authoritative Node server), not the
+final shipped title. Characters/monsters are procedurally animated stylised models (no mocap or
+facial rigs yet), audio is synthesised, and the world is one handcrafted region module. The
+production roadmap (UE5/Unity decision gate, full kingdom, instanced dungeons, recorded score,
+persistent saves) is documented in `docs/` — nothing from the brief was silently dropped.

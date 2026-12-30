@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>EMBERFALL — A Magical Survival Odyssey</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>✨</text></svg>" />
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<!-- ══════════ TITLE SCREEN ══════════ -->
+<div id="title">
+  <div class="title-inner">
+    <div class="title-kicker">A CINEMATIC MAGICAL SURVIVAL ODYSSEY</div>
+    <h1 class="title-logo">EMBERFALL</h1>
+    <p class="title-sub">The Bell broke. The Crown turned monster.<br/>Survive the kingdom that hunts you — alone, or with up to four companions.</p>
+    <div class="lobby-card">
+      <label>Survivor name</label>
+      <input id="nameInput" maxlength="20" value="Warden" autocomplete="off" />
+      <label>Co-op room code <span class="dim">(leave blank for solo / new room)</span></label>
+      <input id="roomInput" maxlength="8" placeholder="e.g. EMBER42" autocomplete="off" style="text-transform:uppercase" />
+      <div class="btn-row">
+        <button id="soloBtn" class="btn btn-primary">▶ &nbsp;Play Solo</button>
+        <button id="joinBtn" class="btn btn-coop">👥 &nbsp;Join Co-op (≤5)</button>
+      </div>
+      <div id="connStatus" class="conn-status">Servers: authoritative co-op · max 5 per world</div>
+    </div>
+    <div class="title-controls">
+      <span><b>WASD</b> move</span><span><b>Mouse</b> look</span><span><b>LMB</b> melee</span><span><b>RMB</b> fireball</span>
+      <span><b>E</b> gather / interact</span><span><b>V</b> 1st ⇄ 3rd person</span><span><b>Shift</b> sprint</span><span><b>C</b> crouch</span>
+      <span><b>Q</b> heal</span><span><b>R</b> frost</span><span><b>T</b> lightning</span><span><b>I</b> inventory &amp; crafting</span>
+    </div>
+    <p class="title-foot">An original stylised animated-fantasy world · Three.js prototype · sound on recommended 🔊</p>
+  </div>
+</div>
+
+<!-- ══════════ HUD ══════════ -->
+<div id="hud" class="hidden">
+  <div id="vignette"></div>
+  <div id="crosshair"></div>
+
+  <!-- bottom-left vitals -->
+  <div id="vitals">
+    <div class="bar-row hp"><span class="bar-icon">❤️</span><div class="bar"><div id="barHp" class="fill"></div></div><span id="txtHp" class="bar-num"></span></div>
+    <div class="bar-row stamina"><span class="bar-icon">🏃</span><div class="bar"><div id="barSt" class="fill"></div></div><span id="txtSt" class="bar-num"></span></div>
+    <div class="bar-row mana"><span class="bar-icon">✨</span><div class="bar"><div id="barMana" class="fill"></div></div><span id="txtMana" class="bar-num"></span></div>
+    <div class="subs">
+      <div class="mini-bar" title="Hunger — eat berries, meals or meat (F)"><span>🍖</span><div class="bar sm"><div id="barFood" class="fill"></div></div></div>
+      <div class="mini-bar" title="Thirst — drink at the pond or waterskin (B)"><span>💧</span><div class="bar sm"><div id="barWater" class="fill"></div></div></div>
+      <div class="mini-bar" title="Warmth — snow drains it, campfires restore"><span>🔥</span><div class="bar sm"><div id="barWarm" class="fill"></div></div></div>
+      <div class="mini-bar" title="Blade durability — repair at a campfire"><span>⚔️</span><div class="bar sm"><div id="barDur" class="fill"></div></div></div>
+    </div>
+    <div id="disguiseTag" class="hidden">🥷 Disguise active</div>
+  </div>
+
+  <!-- top-right: wanted + minimap + room -->
+  <div id="topRight">
+    <div id="wantedBox" class="hidden">
+      <div id="stars">☆☆☆☆☆</div>
+      <div class="sus-row"><span id="susEye">👁</span><div class="bar sm sus"><div id="barSus" class="fill"></div></div></div>
+    </div>
+    <canvas id="minimap" width="150" height="150"></canvas>
+    <div id="roomTag">ROOM ── · 👥 <span id="playerCount">1</span>/5</div>
+  </div>
+
+  <!-- top-left mission -->
+  <div id="missionBox">
+    <div class="mission-title">⟡ WHAT THE BELL BROKE</div>
+    <div id="missionText">Arriving in Emberfall…</div>
+    <div id="compassHint" class="dim"></div>
+  </div>
+
+  <!-- bottom-center prompt + hotbar -->
+  <div id="prompt" class="hidden"></div>
+  <div id="hotbar">
+    <div class="slot" id="slotMelee"><span class="slot-icon">⚔️</span><span class="slot-key">LMB</span></div>
+    <div class="slot spell" id="slotFire"><span class="slot-icon">🔥</span><span class="slot-key">RMB</span><span class="slot-cd"></span></div>
+    <div class="slot spell locked" id="slotFrost"><span class="slot-icon">❄️</span><span class="slot-key">R</span><span class="slot-cd"></span></div>
+    <div class="slot spell locked" id="slotBolt"><span class="slot-icon">⚡</span><span class="slot-key">T</span><span class="slot-cd"></span></div>
+    <div class="slot spell" id="slotHeal"><span class="slot-icon">💚</span><span class="slot-key">Q</span><span class="slot-cd"></span></div>
+    <div class="slot item" id="slotPotion"><span class="slot-icon">🧪</span><span class="slot-key">1</span><span class="slot-n">0</span></div>
+    <div class="slot item" id="slotFood"><span class="slot-icon">🍖</span><span class="slot-key">F</span><span class="slot-n">0</span></div>
+    <div class="slot item" id="slotDrink"><span class="slot-icon">💧</span><span class="slot-key">B</span><span class="slot-n">0</span></div>
+  </div>
+
+  <!-- location banner -->
+  <div id="locBanner" class="hidden"></div>
+  <!-- notes / dialogue -->
+  <div id="noteCard" class="hidden"><div id="noteTitle"></div><p id="noteText"></p></div>
+  <!-- loot feed -->
+  <div id="feed"></div>
+  <!-- downed -->
+  <div id="downedBox" class="hidden">💀 DOWNED — a companion can revive you by holding <b>E</b> beside you.<br/><span id="downedTimer"></span></div>
+  <!-- hint line -->
+  <div id="hintLine" class="hidden"></div>
+</div>
+
+<!-- ══════════ INVENTORY & CRAFTING ══════════ -->
+<div id="inventory" class="hidden panel">
+  <h2>🎒 Satchel &amp; Crafting <span class="dim">(I to close)</span></h2>
+  <div class="inv-cols">
+    <div>
+      <h3>Carried</h3>
+      <div id="invGrid"></div>
+      <div id="invUseRow">
+        <button data-use="potion" class="btn sm">🧪 Drink potion (1)</button>
+        <button data-use="tonic" class="btn sm">✨ Mana tonic (4)</button>
+        <button data-use="meal" class="btn sm">🍲 Eat meal</button>
+        <button data-use="waterskin" class="btn sm">💧 Drink (B)</button>
+      </div>
+    </div>
+    <div>
+      <h3>Crafting</h3>
+      <div id="craftList"></div>
+      <p class="dim" style="font-size:12px">Blade repair needs a campfire. Frost needs a Wraith Essence — wraiths guard the Ruins.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════ PAUSE ══════════ -->
+<div id="pause" class="hidden panel">
+  <h2>⏸ Paused</h2>
+  <p class="dim" id="pauseRoom"></p>
+  <label class="pause-row">Graphics
+    <select id="qualitySel"><option value="high">High — cinematic</option><option value="medium" selected>Medium</option><option value="low">Low — performance</option></select>
+  </label>
+  <label class="pause-row"><input type="checkbox" id="muteChk"/> Mute audio (M)</label>
+  <div class="pause-controls">
+    <b>WASD</b> move · <b>Mouse</b> look · <b>LMB</b> melee · <b>RMB</b> 🔥 fireball · <b>Q</b> 💚 heal · <b>R</b> ❄️ frost · <b>T</b> ⚡ lightning<br/>
+    <b>E</b> gather / talk / revive (hold) · <b>F</b> eat · <b>B</b> drink · <b>1</b> potion · <b>4</b> tonic<br/>
+    <b>Shift</b> sprint · <b>C</b> crouch (stealth) · <b>V</b> first ⇄ third person · <b>Wheel</b> camera zoom · <b>I</b> satchel · <b>Esc</b> pause
+  </div>
+  <div class="btn-row">
+    <button id="resumeBtn" class="btn btn-primary">▶ Return to the world</button>
+    <button id="leaveBtn" class="btn btn-danger">Leave world</button>
+  </div>
+</div>
+
+<div id="clickToPlay" class="hidden">🖱️ Click to step into Emberfall</div>
+<div id="fatal" class="hidden"></div>
+
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
