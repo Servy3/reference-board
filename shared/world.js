@@ -27,7 +27,7 @@ const PADS = [
   { x: -12, z: -38, r: 34, h: 1.4 },
   { x: 66,  z: -52, r: 36, h: 1.8 },
   { x: -68, z: -78, r: 24, h: 6.0 },
-  { x: 48,  z: 54,  r: 19, h: -0.6 },
+  { x: 48,  z: 54,  r: 19, h: -1.15 }, // pond basin (deep enough to swim)
   { x: -58, z: 8,   r: 26, h: 1.2 },
 ];
 // Outer-region pads (applied after macro blending): region hearts + swamp/lake basins
@@ -35,9 +35,9 @@ const NEW_PADS = [
   { x: 185,  z: -185, r: 52, h: 11 },   // Frostmere
   { x: 222,  z: -158, r: 26, h: 3.0 },  // frozen lake basin
   { x: -185, z: 175,  r: 56, h: -0.4 }, // Sunken Vale
-  { x: -205, z: 160,  r: 20, h: -1.3 }, // swamp pool A
-  { x: -162, z: 196,  r: 19, h: -1.3 }, // swamp pool B
-  { x: -188, z: 148,  r: 16, h: -1.2 }, // swamp pool C
+  { x: -205, z: 160,  r: 20, h: -1.7 }, // swamp pool A
+  { x: -162, z: 196,  r: 19, h: -1.7 }, // swamp pool B
+  { x: -188, z: 148,  r: 16, h: -1.7 }, // swamp pool C
   { x: -195, z: -40,  r: 58, h: 2.2 },  // Blackroot
   { x: 185,  z: 165,  r: 54, h: 9.5 },  // Forgotten Highlands
   { x: -170, z: -185, r: 54, h: 8 },    // Hollow Lands
@@ -194,6 +194,20 @@ export const PET_HOMES = [
   { kind: 'deer', x: 96, z: 108, names: ['Fern', 'Willow', 'Hart'] },
   { kind: 'spirit', x: 4, z: -208, names: ['Lumen', 'Echo', 'Wisp'] },
 ];
+
+// Swimmable water (pond + Sunken Vale pools). Frozen lake is ice — walkable, excluded.
+export const WATER_BODIES = [
+  { x: 48, z: 54, r: 13.5, level: -0.18 },
+  { x: -205, z: 160, r: 11, level: null }, // level = heightAt(center)+0.3 (set lazily)
+  { x: -162, z: 196, r: 10, level: null },
+  { x: -188, z: 148, r: 8.5, level: null },
+];
+export function waterLevelAt(x, z) {
+  for (const wb of WATER_BODIES) {
+    if (Math.hypot(x - wb.x, z - wb.z) < wb.r) return wb.level ?? (heightAt(wb.x, wb.z) + 0.3);
+  }
+  return null;
+}
 
 export function inTown(x, z) { return Math.hypot(x - 66, z + 52) < 34; }
 export function inSnow(x, z) { return z < -82 || (x > 110 && z < -110) || heightAt(x, z) > 13; }

@@ -20,6 +20,7 @@ const { heightAt } = await import('../shared/world.js');
 p.x = wraith.x + 6; p.z = wraith.z; p.y = heightAt(p.x, p.z);
 p.yaw = Math.atan2(wraith.x - p.x, wraith.z - p.z);
 p.pitch = Math.atan2((wraith.y + 1.4) - (p.y + 1.6), Math.hypot(wraith.x - p.x, wraith.z - p.z)); // aim up at the flier
+p.camYaw = p.yaw; p.camPitch = p.pitch; // P7: spells aim along the camera channel
 const wraithHp = wraith.hp;
 room.castSpell(p, 'fire');
 for (let i = 0; i < 40; i++) room.step(0.05);

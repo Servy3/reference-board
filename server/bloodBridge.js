@@ -59,14 +59,14 @@ export async function initBloodShadow() {
 }
 
 /** Compare Blood's monster_damage against the JS value. Returns true if in agreement. */
-export function shadowMonsterDamage(base, kind, element, slowed, blocked, jsValue) {
+export function shadowMonsterDamage(base, kind, element, slowed, rooted, blocked, jsValue) {
   if (!blood || !shadowStats.ready) return true;
   const K = KIND_MAP[kind], E = ELEM_MAP[element];
   if (!K || !E) return true;
   const t0 = performance.now();
   try {
     const baseLit = Number.isInteger(base) ? base.toFixed(1) : String(base); // Blood: 32 defaults to u64; f64 needs a decimal point
-    const r = blood.evaluate(`monster_damage(${baseLit}, .${K}, .${E}, ${slowed ? 'true' : 'false'}, ${blocked ? 'true' : 'false'})`);
+    const r = blood.evaluate(`monster_damage(${baseLit}, .${K}, .${E}, ${slowed ? 'true' : 'false'}, ${rooted ? 'true' : 'false'}, ${blocked ? 'true' : 'false'})`);
     const ms = performance.now() - t0;
     shadowStats.calls++;
     shadowStats.lastMs = Math.round(ms);
@@ -76,7 +76,7 @@ export function shadowMonsterDamage(base, kind, element, slowed, blocked, jsValu
     const agree = Math.abs(bloodValue - jsValue) <= 1e-6 * Math.max(1, Math.abs(jsValue));
     if (!agree) {
       shadowStats.mismatches++;
-      console.warn(`[blood-shadow] MISMATCH kind=${kind} element=${element} base=${base} slowed=${slowed} blocked=${blocked}: blood=${r.text} js=${jsValue}`);
+      console.warn(`[blood-shadow] MISMATCH kind=${kind} element=${element} base=${base} slowed=${slowed} rooted=${rooted} blocked=${blocked}: blood=${r.text} js=${jsValue}`);
     }
     return agree;
   } catch (e) {

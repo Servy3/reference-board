@@ -6,12 +6,20 @@ test "weaknesses mirror the JS monster defs" {
     assert weak_element(.Wraith) == .Lightning
 }
 
+test "resistances mirror the JS monster defs" {
+    assert resist_element(.Thornback) == .Frost
+    assert resist_element(.Knight) == .Physical
+    assert resist_element(.Wraith) == .Fire
+}
+
 test "monster damage multipliers match JS" {
-    assert (monster_damage(32.0, .Thornback, .Fire, false, false) - 48.0).abs() < 0.000001
-    assert (monster_damage(32.0, .Thornback, .Physical, false, false) - 32.0).abs() < 0.000001
-    assert (monster_damage(24.0, .Knight, .Physical, false, true) - 8.4).abs() < 0.000001
-    assert (monster_damage(75.0, .Knight, .Lightning, true, true) - 140.625).abs() < 0.000001
-    assert (monster_damage(20.0, .Wraith, .Frost, true, false) - 25.0).abs() < 0.000001
+    assert (monster_damage(32.0, .Thornback, .Fire, false, false, false) - 48.0).abs() < 0.000001
+    assert (monster_damage(32.0, .Thornback, .Physical, false, false, false) - 32.0).abs() < 0.000001
+    assert (monster_damage(24.0, .Knight, .Physical, false, false, true) - 5.04).abs() < 0.000001
+    assert (monster_damage(75.0, .Knight, .Lightning, true, false, true) - 140.625).abs() < 0.000001
+    assert (monster_damage(20.0, .Wraith, .Frost, true, false, false) - 25.0).abs() < 0.000001
+    assert (monster_damage(32.0, .Wraith, .Fire, false, false, false) - 19.2).abs() < 0.000001
+    assert (monster_damage(20.0, .Thornback, .Frost, false, true, false) - 13.8).abs() < 0.000001
 }
 
 test "spell table matches JS castSpell defs" {

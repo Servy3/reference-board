@@ -9,7 +9,7 @@ import { WebSocketServer } from 'ws';
 import {
   heightAt, collideBuildings, inTown, inSnow, nearCampfire,
   NODE_SPawns, MONSTER_HOME, TOWN_PATROL, MAX_PLAYERS, BUILDINGS,
-  WORLD_BOUND, DUNGEONS, PET_HOMES, WORLD_REGIONS, LOCATIONS,
+  WORLD_BOUND, DUNGEONS, PET_HOMES, WORLD_REGIONS, LOCATIONS, waterLevelAt,
 } from '../shared/world.js';
 import { initBloodShadow, shadowMonsterDamage, bloodShadowEnabled, shadowStats } from './bloodBridge.js';
 
@@ -112,7 +112,9 @@ class Room {
     const p = {
       id: uid++, ws, name: name || 'Survivor', color: PLAYER_COLORS[slot % PLAYER_COLORS.length],
       x: sx + (Math.random() - .5) * 2, z: sz + (Math.random() - .5) * 2, y: 0,
-      yaw: Math.PI, pitch: 0, vx: 0, vz: 0, speedNow: 0, moving: false, sprinting: false,
+      yaw: Math.PI, pitch: 0, camYaw: Math.PI, camPitch: 0, faceYaw: null, aiming: false,
+      vx: 0, vz: 0, vy: 0, grounded: true, swimming: false, dodgeT: 0, dodgeCd: 0, jumpCd: 0, aimT: 0, dodgeDx: 0, dodgeDz: 1,
+      speedNow: 0, moving: false, sprinting: false,
       crouch: false, reviveHold: false,
       hp: 100, maxHp: 100, stamina: 100, hunger: 85, thirst: 85, warmth: 100, mana: 100,
       durability: 100, downed: false, downedT: 0, dead: false, capturedBy: null,
@@ -178,7 +180,7 @@ class Room {
     // Blood migration shadow mode (docs/migration): Blood recomputes the same
     // damage for verification only; the JS value above stays authoritative.
     if (bloodShadowEnabled() && attacker) {
-      shadowMonsterDamage(dmg, m.kind, element, m.slow > 0, frontalBlocked, d);
+      shadowMonsterDamage(dmg, m.kind, element, m.slow > 0, m.root > 0, frontalBlocked, d);
     }
     m.hp -= d; m.flash = 0.15;
     if (attacker) { m.targetId = attacker.id; m.memT = 8; m.lastX = attacker.x; m.lastZ = attacker.z; }
@@ -220,6 +222,7 @@ class Room {
   }
   hurtPlayer(p, dmg, source, byGuard = false) {
     if (p.dead || p.downed) return;
+    if ((p.dodgeT || 0) > 0) return; // dodge roll i-frames
     p.hp -= dmg; p.hurtT = 0.3; p.lastAtkBy = source;
     if ((source === 'thornback' || source === 'knight') && Math.random() < 0.28) {
       p.bleed = 18; this.emit('statusFx', { playerId: p.id, status: 'bleed', x: p.x, y: p.y + 1.4, z: p.z });
@@ -245,7 +248,7 @@ class Room {
   }
   respawn(p) {
     p.hp = 80; p.hunger = Math.max(p.hunger, 40); p.thirst = Math.max(p.thirst, 40); p.warmth = 80;
-    p.poison = 0; p.bleed = 0; p.exhausted = false;
+    p.poison = 0; p.bleed = 0; p.exhausted = false; p.vy = 0; p.grounded = true; p.dodgeT = 0; p.vx = 0; p.vz = 0;
     p.x = (Math.random() - .5) * 8; p.z = 86 + (Math.random() - .5) * 6; p.y = heightAt(p.x, p.z);
     p.downed = false; p.dead = false; p.downedT = 0;
     this.emit('respawn', { playerId: p.id, name: p.name });
@@ -261,6 +264,7 @@ class Room {
       shadow:    { cost: 20, cd: 1.5, dmg: 26, speed: 36, element: 'shadow' },
     };
     if (!p.spells.includes(spell) || p.downed) return;
+    p.aimT = Math.max(p.aimT || 0, 0.7); // body turns to the cast direction while casting
     if (spell === 'heal') {
       if (p.mana < 25 || p.cds.heal > 0) return;
       p.mana -= 25; p.cds.heal = 4; p.castT = 0.5; p.anim = 'cast';
@@ -288,7 +292,7 @@ class Room {
     if (spell === 'wave') {
       if (p.mana < 35 || (p.cds.wave || 0) > 0) return;
       p.mana -= 35; p.cds.wave = 6; p.castT = 0.5; p.anim = 'cast';
-      const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
+      const fx = Math.sin(p.camYaw), fz = Math.cos(p.camYaw);
       for (const m of this.monsters) {
         if (m.dead) continue;
         const d = dist2d(p, m);
@@ -309,7 +313,7 @@ class Room {
     if (spell === 'chain') {
       if (p.mana < 35 || (p.cds.chain || 0) > 0) return;
       p.mana -= 35; p.cds.chain = 5; p.castT = 0.5; p.anim = 'cast';
-      const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
+      const fx = Math.sin(p.camYaw), fz = Math.cos(p.camYaw);
       let first = null, bd = 1e9;
       for (const m of this.monsters) {
         if (m.dead) continue;
@@ -339,7 +343,7 @@ class Room {
     if (spell === 'root') {
       if (p.mana < 25 || (p.cds.root || 0) > 0) return;
       p.mana -= 25; p.cds.root = 7; p.castT = 0.5; p.anim = 'cast';
-      const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
+      const fx = Math.sin(p.camYaw), fz = Math.cos(p.camYaw);
       for (const m of this.monsters) {
         if (m.dead) continue;
         const d = dist2d(p, m);
@@ -353,8 +357,8 @@ class Room {
     const def = defs[spell];
     if (!def || p.mana < def.cost || (p.cds[spell] || 0) > 0) return;
     p.mana -= def.cost; p.cds[spell] = def.cd; p.castT = 0.45; p.anim = 'cast';
-    const cp = Math.cos(p.pitch), sp = Math.sin(p.pitch);
-    const dir = { x: Math.sin(p.yaw) * cp, y: sp, z: Math.cos(p.yaw) * cp };
+    const cp = Math.cos(p.camPitch), sp = Math.sin(p.camPitch);
+    const dir = { x: Math.sin(p.camYaw) * cp, y: sp, z: Math.cos(p.camYaw) * cp };
     this.projectiles.push({
       id: uid++, kind: spell, element: def.element, dmg: def.dmg * lvlMul, ownerId: p.id,
       x: p.x + dir.x * 1.2, y: p.y + 1.6 + dir.y, z: p.z + dir.z * 1.2,
@@ -368,7 +372,8 @@ class Room {
   melee(p) {
     if (p.downed || p.atkT > 0 || p.stamina < 12) return;
     p.stamina -= 12; p.atkT = 0.38; p.anim = 'attack';
-    const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
+    p.aimT = Math.max(p.aimT || 0, 0.55);
+    const fx = Math.sin(p.camYaw), fz = Math.cos(p.camYaw);
     let hitSomething = false;
     for (const m of this.monsters) {
       if (m.dead) continue;
@@ -601,22 +606,54 @@ class Room {
             this.emit('discovered', { playerId: p.id, name: nm });
           }
         }
-        // movement (server-authoritative, input vector rotated by yaw)
+        // ── P7 movement: velocity-smoothed, camera-relative; BODY yaw is independent ──
+        // camYaw (camera) rotates the input; body yaw (p.yaw) is derived from velocity
+        // or aim state server-side — the camera can orbit freely without turning the body.
         const inp = p.input || { mx: 0, mz: 0 };
-        const len = Math.hypot(inp.mx, inp.mz);
-        p.moving = len > 0.1 && !p.crouch ? true : len > 0.1;
-        if (len > 0.1) {
-          let mx = inp.mx / Math.max(1, len), mz = inp.mz / Math.max(1, len);
-          const sin = Math.sin(p.yaw), cos = Math.cos(p.yaw);
-          const wx = mz * sin - mx * cos, wz = mz * cos + mx * sin; // camera-relative: mz=forward, mx=right (right = (-cos, sin) for yaw convention)
-          let speed = p.crouch ? 2.2 : (wantSprint ? 9.5 : 5.6);
-          if (p.hunger < 15) speed *= 0.75;
-          if (p.exhausted) speed *= 0.62;
-          if (burdened) speed *= 1.04;
-          p.x += wx * speed * dt; p.z += wz * speed * dt;
-          p.speedNow = speed;
-        } else p.speedNow = 0;
-        p.x = clamp(p.x, -WORLD_BOUND, WORLD_BOUND); p.z = clamp(p.z, -WORLD_BOUND, WORLD_BOUND);
+        const inLen = Math.hypot(inp.mx, inp.mz);
+        p.moving = inLen > 0.1;
+        const cy = (p.camYaw !== undefined && p.camYaw !== null) ? p.camYaw : p.yaw;
+        let wx = 0, wz = 0;
+        if (p.moving) {
+          const mag = Math.min(1, inLen);
+          const nx = inp.mx / (inLen || 1), nz = inp.mz / (inLen || 1);
+          const sin = Math.sin(cy), cos = Math.cos(cy);
+          wx = (nz * sin - nx * cos) * mag;
+          wz = (nz * cos + nx * sin) * mag;
+        }
+        p.dodgeT = Math.max(0, (p.dodgeT || 0) - dt); p.dodgeCd = Math.max(0, (p.dodgeCd || 0) - dt);
+        p.jumpCd = Math.max(0, (p.jumpCd || 0) - dt); p.aimT = Math.max(0, (p.aimT || 0) - dt);
+        // dodge roll (Shift+Space): burst velocity + i-frames, costs stamina
+        if (inp.jump && p.dodgeCd <= 0 && inp.sprint && p.stamina >= 18 && !p.swimming) {
+          let dx = wx, dz = wz;
+          if (Math.hypot(dx, dz) < 0.1) { dx = Math.sin(p.yaw); dz = Math.cos(p.yaw); }
+          const dl = Math.hypot(dx, dz) || 1;
+          p.dodgeT = 0.38; p.dodgeCd = 0.95; p.stamina -= 18;
+          p.dodgeDx = dx / dl; p.dodgeDz = dz / dl;
+          p.vx = p.dodgeDx * 13; p.vz = p.dodgeDz * 13;
+          if (!p.grounded) p.vy = Math.max(p.vy, 0.5); // air-dodge keeps you aloft briefly
+        } else if (inp.jump && p.grounded && p.jumpCd <= 0 && p.stamina >= 6 && !p.swimming) {
+          p.vy = 5.4; p.grounded = false; p.jumpCd = 0.35; p.stamina -= 6;
+        }
+        let speed = p.crouch ? 2.2 : (wantSprint ? 9.5 : 5.6);
+        if (p.hunger < 15) speed *= 0.75;
+        if (p.exhausted) speed *= 0.62;
+        if (burdened) speed *= 1.04;
+        if (p.swimming) speed *= 0.55;
+        const tvx = p.dodgeT > 0 ? p.dodgeDx * 13 : wx * speed;
+        const tvz = p.dodgeT > 0 ? p.dodgeDz * 13 : wz * speed;
+        const responsiveness = p.dodgeT > 0 ? 3.2 : (p.grounded || p.swimming ? 11 : 3);
+        const vblend = 1 - Math.exp(-responsiveness * dt);
+        p.vx += (tvx - p.vx) * vblend; p.vz += (tvz - p.vz) * vblend;
+        // integrate with a slope limit: cliffs block (slide along), no teleport-climbing
+        const slopeOK = (nx2, nz2) => p.swimming || !p.grounded || (heightAt(nx2, nz2) - p.y) < 1.35;
+        let nxp = p.x + p.vx * dt, nzp = p.z + p.vz * dt;
+        if (!slopeOK(nxp, nzp)) {
+          if (slopeOK(nxp, p.z)) nzp = p.z;
+          else if (slopeOK(p.x, nzp)) nxp = p.x;
+          else { nxp = p.x; nzp = p.z; p.vx *= 0.4; p.vz *= 0.4; }
+        }
+        p.x = clamp(nxp, -WORLD_BOUND, WORLD_BOUND); p.z = clamp(nzp, -WORLD_BOUND, WORLD_BOUND);
         const c = collideBuildings(p.x, p.z, 0.8); p.x = c.x; p.z = c.z;
         // dungeon boss gates: barred until the guardian falls
         for (const dg of DUNGEONS) {
@@ -643,8 +680,37 @@ class Room {
           }
           if (p.trapCd > 0) break;
         }
-        p.y = heightAt(p.x, p.z);
-        p.anim = p.castT > 0 ? 'cast' : p.atkT > 0 ? 'attack' : p.moving ? (p.speedNow > 7 ? 'run' : 'walk') : 'idle';
+        // vertical: swim buoyancy, jump/fall with landing damage
+        const groundY = heightAt(p.x, p.z);
+        const wl = waterLevelAt(p.x, p.z);
+        const depth = wl !== null ? wl - groundY : -1;
+        // hysteresis: enter swim in deep water, stay until it shallows (no oscillation)
+        if (wl !== null && depth > (p.swimming ? 0.3 : 0.5)) {
+          p.swimming = true; p.vy = 0; p.grounded = true;
+          p.y = Math.max(groundY + 0.25, wl - 1.05); // waterline mid-chest
+        } else {
+          p.swimming = false;
+          if (!p.grounded) {
+            p.vy -= 15 * dt; p.y += p.vy * dt;
+            if (p.y <= groundY) {
+              if (p.vy < -11.5) { this.hurtPlayer(p, Math.round((-p.vy - 11.5) * 3), 'fall'); this.emit('landHard', { playerId: p.id, x: p.x, y: groundY, z: p.z }); }
+              else this.emit('land', { playerId: p.id, x: p.x, y: groundY, z: p.z });
+              p.y = groundY; p.vy = 0; p.grounded = true;
+            }
+          } else { p.y = groundY; p.vy = 0; }
+        }
+        p.speedNow = Math.hypot(p.vx, p.vz);
+        // BODY YAW: face velocity while moving; face aim target while aiming/casting;
+        // retain last facing when idle. Camera yaw alone NEVER rotates the body.
+        let bodyTarget = null, turnRate = 11;
+        if (p.dodgeT > 0) { bodyTarget = Math.atan2(p.dodgeDx, p.dodgeDz); turnRate = 18; }
+        else if (p.speedNow > 0.9) bodyTarget = Math.atan2(p.vx, p.vz);
+        else if (p.faceYaw !== null && p.faceYaw !== undefined && (p.aiming || p.aimT > 0)) { bodyTarget = p.faceYaw; turnRate = 9; }
+        else if (p.aimT > 0) { bodyTarget = p.camYaw; turnRate = 9; }
+        if (bodyTarget !== null) p.yaw = turnToward(p.yaw, bodyTarget, turnRate * dt);
+        p.anim = p.dodgeT > 0 ? 'dodge' : p.castT > 0 ? 'cast' : p.atkT > 0 ? 'attack'
+               : p.swimming ? 'swim' : !p.grounded ? 'jump'
+               : p.speedNow > 0.5 ? (p.speedNow > 7 ? 'run' : 'walk') : 'idle';
         // revive channel
         if (p.reviveHold) {
           const target = [...this.players.values()].find(q => q.downed && dist2d(p, q) < 3.2);
@@ -972,6 +1038,7 @@ class Room {
   snapshotFor(self) {
     const pub = p => ({
       id: p.id, name: p.name, color: p.color, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch,
+      cyaw: p.camYaw, grounded: p.grounded !== false, swimming: !!p.swimming, aiming: !!p.aiming,
       hp: Math.round(p.hp), maxHp: p.maxHp, downed: p.downed, downedT: Math.ceil(p.downedT),
       crouch: p.crouch, moving: p.moving, anim: p.anim, disguise: p.disguise, wanted: p.wanted,
     });
@@ -1072,9 +1139,14 @@ wss.on('connection', ws => {
       }
       if (!room || !player) return;
       if (msg.type === 'input') {
-        player.yaw = +msg.yaw || 0; player.pitch = clamp(+msg.pitch || 0, -1.4, 1.4);
+        // P7: camera yaw/pitch are SEPARATE from body yaw. faceYaw = lock-on target yaw (or null).
+        player.camYaw = Number.isFinite(+msg.camYaw) ? +msg.camYaw : (+msg.yaw || 0);
+        player.camPitch = clamp(Number.isFinite(+msg.pitch) ? +msg.pitch : 0, -1.5, 1.5);
+        player.pitch = player.camPitch;
+        player.faceYaw = (msg.faceYaw !== undefined && msg.faceYaw !== null && Number.isFinite(+msg.faceYaw)) ? +msg.faceYaw : null;
+        player.aiming = !!msg.aiming;
         player.crouch = !!msg.crouch; player.reviveHold = !!msg.revive;
-        player.input = { mx: clamp(+msg.mx || 0, -1, 1), mz: clamp(+msg.mz || 0, -1, 1), sprint: !!msg.sprint };
+        player.input = { mx: clamp(+msg.mx || 0, -1, 1), mz: clamp(+msg.mz || 0, -1, 1), sprint: !!msg.sprint, jump: !!msg.jump };
       } else if (msg.type === 'act') {
         if (msg.a === 'melee') room.melee(player);
         else if (msg.a === 'interact') room.interact(player);

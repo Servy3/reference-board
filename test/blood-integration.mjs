@@ -29,6 +29,7 @@ room.step(0.05); // wraith settles into hover
 p.x = wraith.x + 6; p.z = wraith.z; p.y = heightAt(p.x, p.z);
 p.yaw = Math.atan2(wraith.x - p.x, wraith.z - p.z);
 p.pitch = Math.atan2((wraith.y + 1.4) - (p.y + 1.6), Math.hypot(wraith.x - p.x, wraith.z - p.z));
+p.camYaw = p.yaw; p.camPitch = p.pitch; // P7: spells aim along the camera channel
 const hpBefore = wraith.hp;
 room.castSpell(p, 'fire');
 for (let i = 0; i < 40; i++) room.step(0.05);

@@ -10,6 +10,16 @@ pub fn weak_element(kind: MonsterKind) -> Element {
     }
 }
 
+/// The element each monster family resists (×0.6 damage).
+/// Mirrors MONSTER_DEFS.resist in server/index.js.
+pub fn resist_element(kind: MonsterKind) -> Element {
+    match kind {
+        .Thornback => .Frost
+        .Knight => .Physical
+        .Wraith => .Fire
+    }
+}
+
 @derive(Copy)
 pub struct SpellStats {
     pub cost: u64
@@ -41,13 +51,15 @@ pub const GUARD_DMG: f64 = 13.0
 pub const WRAITH_BOLT_DMG: f64 = 18.0
 
 /// Damage a monster takes. Mirrors Room.damageMonster in server/index.js:
-/// weakness ×1.5, chilled (slowed) ×1.25, knight frontal shield block ×0.35
-/// (lightning ignores the block).
-pub fn monster_damage(base: f64, kind: MonsterKind, element: Element, slowed: bool, frontal_blocked: bool) -> f64 {
+/// weakness ×1.5, resistance ×0.6, chilled (slowed) ×1.25, rooted ×1.15,
+/// knight frontal shield block ×0.35 (lightning ignores the block).
+pub fn monster_damage(base: f64, kind: MonsterKind, element: Element, slowed: bool, rooted: bool, frontal_blocked: bool) -> f64 {
     let d1 = if element == weak_element(kind) { base * 1.5 } else { base }
-    let d2 = if slowed { d1 * 1.25 } else { d1 }
+    let d2 = if element == resist_element(kind) { d1 * 0.6 } else { d1 }
+    let d3 = if slowed { d2 * 1.25 } else { d2 }
+    let d4 = if rooted { d3 * 1.15 } else { d3 }
     let blocked = kind == .Knight && element != .Lightning && frontal_blocked
-    if blocked { d2 * 0.35 } else { d2 }
+    if blocked { d4 * 0.35 } else { d4 }
 }
 
 /// Mirror of the JS shield-block test: the attacker is in the knight's front arc

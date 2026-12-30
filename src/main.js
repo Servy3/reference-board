@@ -24,6 +24,7 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
+const treeColliders = []; // P7: camera must avoid trees — filled by the vegetation scatter
 scene.background = new THREE.Color(0x87b5dd);
 scene.fog = new THREE.FogExp2(0xbcd3e8, 0.0052);
 const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 900);
@@ -529,6 +530,89 @@ const waterMat = new THREE.ShaderMaterial({
   ice.receiveShadow = true;
   scene.add(ice);
 }
+// ── P7 road ribbons: real cobble geometry over the vertex-color roads ──
+{
+  const roadMat = texMat(stoneTex, 0xb59c74, 1, { bump: 0.45, side: THREE.DoubleSide });
+  roadMat.polygonOffset = true; roadMat.polygonOffsetFactor = -2; roadMat.polygonOffsetUnits = -2;
+  roadMat.envMapIntensity = 0.15;
+  const positions = [], uvs = [], indices = [];
+  let vi = 0;
+  for (const r of ROADS) {
+    const [a, b] = r;
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const n = Math.max(2, Math.ceil(len / 2.2));
+    const dx = (b[0] - a[0]) / (len || 1), dz = (b[1] - a[1]) / (len || 1);
+    const px = -dz, pz = dx, HALF = 1.75;
+    let prevL = null, prevR = null;
+    for (let i = 0; i <= n; i++) {
+      const f = i / n;
+      const x = a[0] + (b[0] - a[0]) * f, z = a[1] + (b[1] - a[1]) * f;
+      const lx = x + px * HALF, lz = z + pz * HALF, rx = x - px * HALF, rz = z - pz * HALF;
+      positions.push(lx, heightAt(lx, lz) + 0.07, lz, rx, heightAt(rx, rz) + 0.07, rz);
+      uvs.push(0, f * len / 2.4, 1, f * len / 2.4);
+      if (prevL !== null) indices.push(prevL, prevR, vi, prevR, vi + 1, vi);
+      prevL = vi; prevR = vi + 1; vi += 2;
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  const roads = new THREE.Mesh(geo, roadMat);
+  roads.receiveShadow = true;
+  scene.add(roads);
+}
+// ── P7 Frostmere waterfall: animated streak sheet down the east bank to the frozen lake ──
+let waterfallMat = null, waterfallFoam = null;
+{
+  const wc = document.createElement('canvas'); wc.width = 64; wc.height = 128;
+  const wx = wc.getContext('2d');
+  wx.clearRect(0, 0, 64, 128);
+  for (let i = 0; i < 46; i++) {
+    const x0 = rand() * 64, w0 = 1 + rand() * 3, a0 = 0.25 + rand() * 0.6;
+    const grd = wx.createLinearGradient(0, 0, 0, 128);
+    grd.addColorStop(0, `rgba(230,246,255,${a0})`); grd.addColorStop(1, `rgba(190,225,250,${a0 * 0.7})`);
+    wx.fillStyle = grd; wx.fillRect(x0, 0, w0, 128);
+  }
+  const streakTex = new THREE.CanvasTexture(wc);
+  streakTex.wrapS = streakTex.wrapT = THREE.RepeatWrapping; streakTex.repeat.set(1, 3);
+  waterfallMat = new THREE.MeshBasicMaterial({ map: streakTex, color: 0xd8eefc, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide });
+  const path = [];
+  for (let z = -182; z <= -163; z += 2.4) path.push([228, z]);
+  const pos = [], uvA = [], idxA = [];
+  let vi = 0, prevL = null, prevR = null, distAcc = 0;
+  for (let i = 0; i < path.length; i++) {
+    const [x, z] = path[i];
+    if (i > 0) distAcc += Math.hypot(x - path[i - 1][0], z - path[i - 1][1]);
+    const y = heightAt(x, z) + 0.18;
+    pos.push(x - 1.7, y, z, x + 1.7, y, z);
+    uvA.push(0, distAcc / 3, 1, distAcc / 3);
+    if (prevL !== null) idxA.push(prevL, vi, prevR, prevR, vi, vi + 1);
+    prevL = vi; prevR = vi + 1; vi += 2;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvA, 2));
+  geo.setIndex(idxA);
+  geo.computeVertexNormals();
+  const sheet = new THREE.Mesh(geo, waterfallMat);
+  sheet.renderOrder = 4;
+  scene.add(sheet);
+  const by = heightAt(228, -162);
+  waterfallFoam = new THREE.Mesh(new THREE.RingGeometry(1.1, 2.6, 26), new THREE.MeshBasicMaterial({ color: 0xeaf6ff, transparent: true, opacity: 0.55, depthWrite: false }));
+  waterfallFoam.rotation.x = -Math.PI / 2; waterfallFoam.position.set(228, by + 0.22, -161);
+  scene.add(waterfallFoam);
+  const mc = document.createElement('canvas'); mc.width = mc.height = 64;
+  const mx2 = mc.getContext('2d');
+  const mgrad = mx2.createRadialGradient(32, 32, 2, 32, 32, 32);
+  mgrad.addColorStop(0, 'rgba(255,255,255,0.9)'); mgrad.addColorStop(1, 'rgba(255,255,255,0)');
+  mx2.fillStyle = mgrad; mx2.fillRect(0, 0, 64, 64);
+  const mist = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(mc), color: 0xd8ecfa, transparent: true, opacity: 0.34, depthWrite: false }));
+  mist.scale.set(5, 2.6, 1); mist.position.set(228, by + 1.1, -161);
+  scene.add(mist);
+}
+
 // distant mountain silhouettes — noise-displaced cones with snow caps (vertex colors)
 {
   const mMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true });
@@ -662,6 +746,7 @@ function tuftGeo() {
 }
 {
   const spots = treeSpots();
+  for (const t of spots) treeColliders.push({ x: t.x, z: t.z, r: 0.62 * t.s });
   const leafy = spots.filter(t => !t.pine), pines = spots.filter(t => t.pine);
   const barkM = stdBark();
   const canopyMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, bumpMap: barkTex, bumpScale: 0.3 });
@@ -775,7 +860,13 @@ function tuftGeo() {
   });
   fernIM.receiveShadow = true; scene.add(fernIM);
   // flowers — stems + coloured heads (two instanced meshes sharing matrices)
-  const flPts = scatter(240, () => { const x = rand() * 190 - 80, z = 18 + rand() * 95; if (!awayFromStuff(x, z)) return null; return { x, z }; });
+  const flPts = scatter(300, () => {
+    let x, z;
+    if (rand() < 0.34) { const c = OUTER_CENTERS[Math.floor(rand() * OUTER_CENTERS.length)]; const a = rand() * 6.28, rr = rand() * 48; x = c[0] + Math.cos(a) * rr; z = c[1] + Math.sin(a) * rr; }
+    else { x = rand() * 190 - 80; z = 18 + rand() * 95; }
+    if (!awayFromStuff(x, z)) return null;
+    return { x, z };
+  });
   const stemIM = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.014, 0.02, 0.32, 5), mat(0x3d7a34, 1), flPts.length);
   const headIM = new THREE.InstancedMesh(blobGeo(0.075, 0, 0.25, 1.2), new THREE.MeshStandardMaterial({ roughness: 0.55, emissiveIntensity: 0.6, emissive: 0x222222 }), flPts.length);
   const flCols = [0xffd34d, 0xff9ecb, 0xffffff, 0xb79cff, 0xff8a5e];
@@ -1411,6 +1502,95 @@ function makeGlowTexture() {
 }
 const glowTex = makeGlowTexture();
 for (const dg of DUNGEONS) makeDungeonGate(dg); // gates built after textures exist (glowTex TDZ)
+// ── P7 street torches (Velhaven + camp), chimney smoke, corrupted deadwood ──
+const torchFlames = [];
+function makeTorch(x, z) {
+  const g = new THREE.Group();
+  g.position.set(x, heightAt(x, z), z);
+  const postM = stdWood(0x5d4630);
+  cyl(0.05, 0.075, 2.3, postM, 0, 1.15, 0, g, 8);
+  cyl(0.11, 0.07, 0.22, mat(0x2e2c38, 0.5, 0.7), 0, 2.36, 0, g, 8);
+  const fl = cone(0.13, 0.52, new THREE.MeshStandardMaterial({ color: 0xff9a3c, emissive: 0xff7a1a, emissiveIntensity: 2.2, roughness: 0.6 }), 0, 2.68, 0, g, 8);
+  fl.castShadow = false;
+  torchFlames.push(fl);
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffa84d, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }));
+  glow.scale.set(2.4, 2.4, 1); glow.position.y = 2.55; g.add(glow);
+  torchFlames.push(glow);
+  scene.add(g);
+}
+for (const tz of [-40, -47, -54, -61]) { makeTorch(60.5, tz); makeTorch(71.5, tz); }
+makeTorch(3.2, 76); makeTorch(-3.4, 88); makeTorch(6, -33); makeTorch(-18, -30);
+
+const smokePuffs = [];
+{
+  const emitters = [[-30, -48, 5.6], [-2, -52, 5.6], [66, -70, 7.0], [172, -172, 5.6], [196, 178, 5.6], [-12, -64, 6.2]];
+  const smokeTexC = document.createElement('canvas'); smokeTexC.width = smokeTexC.height = 64;
+  const sx2 = smokeTexC.getContext('2d');
+  const sgrad = sx2.createRadialGradient(32, 32, 4, 32, 32, 32);
+  sgrad.addColorStop(0, 'rgba(255,255,255,0.85)'); sgrad.addColorStop(0.6, 'rgba(255,255,255,0.4)'); sgrad.addColorStop(1, 'rgba(255,255,255,0)');
+  sx2.fillStyle = sgrad; sx2.fillRect(0, 0, 64, 64);
+  const smokeTex = new THREE.CanvasTexture(smokeTexC);
+  for (const [ex, ez, ey] of emitters) {
+    const baseY = heightAt(ex, ez) + ey;
+    for (let i = 0; i < 4; i++) {
+      const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: smokeTex, color: 0xb8bcc4, transparent: true, opacity: 0, depthWrite: false }));
+      scene.add(spr);
+      smokePuffs.push({ spr, x: ex, y: baseY, z: ez, age: rand() * 5, life: 4.5 + rand() * 2.5, seed: rand() * 10 });
+    }
+  }
+}
+function stepSmoke(dt, t) {
+  for (const p of smokePuffs) {
+    p.age += dt;
+    if (p.age > p.life) { p.age = 0; p.life = 4.5 + Math.random() * 2.5; }
+    const f = p.age / p.life;
+    p.spr.position.set(p.x + Math.sin(t * 0.7 + p.seed) * 0.3 + f * 1.6, p.y + f * 3.4, p.z + f * 0.7);
+    const sc = 0.7 + f * 2.2;
+    p.spr.scale.set(sc, sc * 0.8, 1);
+    p.spr.material.opacity = 0.3 * Math.sin(Math.min(1, f * 1.15) * Math.PI);
+  }
+}
+{ // Blackroot & Hollow Lands deadwood + dense undergrowth (corrupted forest read)
+  const deadM = texMat(barkTex, 0x55483c, 1, { bump: 0.6 });
+  const deadPts = scatter(74, () => {
+    const c = rand() < 0.62 ? [-195, -40, 52] : [-170, -185, 44];
+    const a = rand() * 6.28, rr = rand() * c[2];
+    const x = c[0] + Math.cos(a) * rr, z = c[1] + Math.sin(a) * rr;
+    for (const b of BUILDINGS) if (Math.abs(x - b.x) < b.w / 2 + 2.5 && Math.abs(z - b.z) < b.d / 2 + 2.5) return null;
+    if (distToRoad(x, z) < 3) return null;
+    return { x, z, s: 0.8 + rand() * 0.9, rot: rand() * 6.28 };
+  });
+  const deadIM = new THREE.InstancedMesh(treeSkeletonGeo(7.7), deadM, Math.max(1, deadPts.length));
+  const cTmpD = new THREE.Color();
+  deadPts.forEach((t2, i) => {
+    dummy.position.set(t2.x, heightAt(t2.x, t2.z) - 0.05, t2.z);
+    dummy.rotation.set((rand() - .5) * 0.16, t2.rot, (rand() - .5) * 0.16);
+    dummy.scale.setScalar(t2.s); dummy.updateMatrix();
+    deadIM.setMatrixAt(i, dummy.matrix);
+    deadIM.setColorAt(i, cTmpD.setRGB(0.55 + rand() * 0.2, 0.5 + rand() * 0.15, 0.62 + rand() * 0.2));
+  });
+  deadIM.castShadow = true; deadIM.receiveShadow = true;
+  scene.add(deadIM);
+  const underPts = scatter(150, () => {
+    const inBlack = rand() < 0.55;
+    const x = inBlack ? -195 + (rand() - .5) * 110 : -110 + rand() * 150;
+    const z = inBlack ? -40 + (rand() - .5) * 110 : -70 + rand() * 140;
+    for (const b of BUILDINGS) if (Math.abs(x - b.x) < b.w / 2 + 2 && Math.abs(z - b.z) < b.d / 2 + 2) return null;
+    if (distToRoad(x, z) < 2.6) return null;
+    return { x, z, s: 0.9 + rand() * 0.9, rot: rand() * 6.28, dark: inBlack };
+  });
+  const underIM = new THREE.InstancedMesh(canopyGeo(5.5), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, bumpMap: barkTex, bumpScale: 0.3 }), Math.max(1, underPts.length));
+  underPts.forEach((t2, i) => {
+    dummy.position.set(t2.x, heightAt(t2.x, t2.z) + 0.32, t2.z);
+    dummy.rotation.set(0, t2.rot, 0);
+    dummy.scale.set(t2.s * 1.5, t2.s * 0.5, t2.s * 1.5); dummy.updateMatrix();
+    underIM.setMatrixAt(i, dummy.matrix);
+    underIM.setColorAt(i, t2.dark ? cTmpD.setRGB(0.3, 0.38, 0.42) : cTmpD.setRGB(0.4, 0.62, 0.4));
+  });
+  underIM.receiveShadow = true;
+  scene.add(underIM);
+}
+
 function nameSprite(text, colorCss) {
   const c = document.createElement('canvas'); c.width = 256; c.height = 56;
   const ctx = c.getContext('2d');
@@ -1514,6 +1694,12 @@ function makeHumanoid(o = {}) {
     const skin2 = sph(0.085, leatherM, -0.21, 0.04, 0.04, torso, 9, 7); skin2.scale.set(0.8, 1.1, 0.65);
     cyl(0.025, 0.035, 0.07, leatherM, -0.21, 0.15, 0.04, torso, 7);
   }
+  { // swaying tunic skirt below the belt line (cloth-registered so it moves with motion)
+    const skirtM = texMat(clothTex, o.metal ? 0x4a4f5e : (o.cloak ?? 0x8a5a3a), 1, { side: THREE.DoubleSide, bump: 0.35 });
+    const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.235, 0.315, 0.36, 14, 1, true), skirtM);
+    skirt.position.y = -0.02; skirt.castShadow = true; torso.add(skirt);
+    registerCloth(skirt, 'hang', 0.03, 2.8);
+  }
   // articulated arms (shoulder→elbow→hand with fingers)
   function mkArm(sx) {
     const sh = new THREE.Group(); sh.position.set(sx * 0.245, 0.52, 0); torso.add(sh);
@@ -1568,6 +1754,10 @@ function makeHumanoid(o = {}) {
       const pupil = sph(0.0052, mat(0x14100c, 0.3), 0, 0.001, 0.0145, eg, 6, 5); pupil.scale.set(1, 1.15, 0.4); pupil.castShadow = false;
       const lid = new THREE.Mesh(new THREE.TorusGeometry(0.0215, 0.0038, 6, 12, Math.PI * 0.9), mat(0x2c2016, 0.7));
       lid.position.set(0, 0.007, 0.008); lid.castShadow = false; eg.add(lid);
+      const glint = sph(0.0045, mat(0xffffff, 0.15, 0, 0xffffff, 1.7), 0.005, 0.007, 0.016, eg, 6, 5); glint.castShadow = false;
+      const lidCap = new THREE.Mesh(new THREE.SphereGeometry(0.0218, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.52), skinM);
+      lidCap.position.set(0, 0.004, 0.001); lidCap.scale.set(1, 1.12, 0.62); lidCap.castShadow = false; eg.add(lidCap);
+      eg.userData.lid = lidCap;
       return eg;
     };
     eyeL = mkEye(-1); eyeR = mkEye(1);
@@ -1592,6 +1782,11 @@ function makeHumanoid(o = {}) {
       sph(0.06, hairM, 0, -0.34, -0.03, hairBack, 8, 6).scale.set(1.15, 1.3, 0.6);
       for (const sx of [-1, 1])
         tubeMesh([[sx * 0.098, 0.1, 0.07], [sx * 0.108, -0.06, 0.088], [sx * 0.1, -0.2, 0.078]], 0.021, 0.008, hairM, headG, 6, 10);
+      for (let i = 0; i < 5; i++) { // fringe strands over the forehead
+        const fx = -0.068 + i * 0.034;
+        const strand = tubeMesh([[fx, 0.175, 0.072], [fx * 1.06, 0.105, 0.104], [fx * 0.95, 0.05, 0.1]], 0.011, 0.0035, hairM, headG, 5, 6);
+        strand.castShadow = false;
+      }
     } else if (style === 'bun') {
       sph(0.054, hairM, 0, 0.2, -0.085, headG, 10, 8);
       const tie = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.012, 6, 12), mat(0xb43a3a, 0.8));
@@ -1680,7 +1875,7 @@ function makeHumanoid(o = {}) {
   return {
     group: root, legL: legLr.hip, legR: legRr.hip, kneeL: legLr.knee, kneeR: legRr.knee, ankleL: legLr.ankle, ankleR: legRr.ankle,
     armL: armLr.sh, armR: armRr.sh, elbowL: armLr.el, elbowR: armRr.el, handL: armLr.hand, handR: armRr.hand,
-    headG, torso, weapon, eyeL, eyeR, hairBack, capeMesh, mats, kind: 'humanoid',
+    headG, torso, weapon, eyeL, eyeR, lidL: eyeL?.userData.lid ?? null, lidR: eyeR?.userData.lid ?? null, hairBack, capeMesh, mats, kind: 'humanoid',
   };
 }
 function makeThornback() {
@@ -2290,6 +2485,7 @@ function syncPlayers(list, selfId) {
     }
     e.tx = p.x; e.ty = p.y; e.tz = p.z; e.tyaw = p.yaw; e.targetPitch = p.pitch;
     e.netState = p.anim; e.downed = p.downed; e.crouchNow = p.crouch; e.hpRatio = p.hp / p.maxHp;
+    e.cyaw = p.cyaw; e.aiming = !!p.aiming; e.grounded = p.grounded; e.swimming = !!p.swimming;
     e.name = p.name; e.color = p.color;
     if (p.id === selfId) e.isSelf = true;
   }
@@ -2637,6 +2833,30 @@ function animateHumanoid(e, dt, t) {
     e.torso.rotation.y = 0.16;
     if (e.weapon && e.weapon.userData?.glow) e.weapon.userData.glow.material.opacity = 0.82 + charge * 0.18;
     if (e.weapon && e.weapon.userData?.orb) e.weapon.userData.orb.rotation.y += dt * 3.2;
+  } else if (st === 'dodge') {
+    // roll: whole-body curl pitched forward through the dodge window
+    e.dodgePhase = Math.min(1, (e.dodgePhase || 0) + dt * 2.7);
+    const curl = Math.sin(e.dodgePhase * Math.PI);
+    e.group.rotation.x = curl * 0.85;
+    e.torso.rotation.x = 0.55 * curl + 0.08;
+    e.legL.rotation.x = -1.15 * curl; e.legR.rotation.x = -0.7 * curl;
+    if (e.kneeL) e.kneeL.rotation.x = 1.5 * curl;
+    if (e.kneeR) e.kneeR.rotation.x = 1.2 * curl;
+    e.armL.rotation.x = -0.9 * curl; e.armR.rotation.x = -0.5 * curl;
+    e.armL.rotation.z = 0.5 * curl; e.armR.rotation.z = -0.5 * curl;
+  } else if (st === 'swim') {
+    // breast-stroke paddle + flutter kick, torso leaned into the water
+    const paddle = Math.sin(ph * 1.5);
+    e.torso.rotation.x = 0.52;
+    e.armL.rotation.x = -0.7 + paddle * 1.0;
+    e.armR.rotation.x = -0.7 - paddle * 1.0;
+    e.armL.rotation.z = 0.55; e.armR.rotation.z = -0.55;
+    if (e.elbowL) e.elbowL.rotation.x = -0.5 - Math.max(0, paddle) * 0.5;
+    if (e.elbowR) e.elbowR.rotation.x = -0.5 - Math.max(0, -paddle) * 0.5;
+    e.legL.rotation.x = Math.sin(ph * 2.2) * 0.3;
+    e.legR.rotation.x = Math.sin(ph * 2.2 + Math.PI) * 0.3;
+    if (e.kneeL) e.kneeL.rotation.x = 0.28;
+    if (e.kneeR) e.kneeR.rotation.x = 0.28;
   } else if (st === 'gather') {
     const scoop = Math.sin(t * 5.2 + e.animSeed);
     e.torso.rotation.x = 0.52;
@@ -2652,22 +2872,33 @@ function animateHumanoid(e, dt, t) {
       e.weapon.userData.glow.material.opacity = dampF(cur, 0.55, 8, dt);
     }
   }
-  // crouch squash + downed collapse
+  // crouch squash + downed collapse + landing dip
   e.group.scale.y = (e.baseScaleY || 1) * (1 - e.crouchBlend * 0.2);
+  if ((e.vyNow || 0) < -5) e.landT = 1;
+  e.landT = Math.max(0, (e.landT || 0) - dt * 3);
+  e.torso.position.y -= e.landT * e.landT * 0.15;
+  if (st !== 'dodge') e.dodgePhase = 0;
   if (e.downed) {
     e.group.rotation.x = -Math.PI / 2.15;
     e.group.position.y = e.ty + 0.35;
     e.armL.rotation.x = 0.5; e.armR.rotation.x = 0.35;
-  } else if (e.group.rotation.x !== 0) e.group.rotation.x = 0;
+  } else if (st !== 'dodge' && e.group.rotation.x !== 0) e.group.rotation.x = 0;
   // head: aim pitch, idle wander, blink
-  e.headG.rotation.x = -(e.targetPitch || 0) * 0.5 + (st === 'cast' ? -0.1 : 0) + e.crouchBlend * 0.18;
+  e.headG.rotation.x = -(e.targetPitch || 0) * 0.45 + (st === 'cast' ? -0.1 : 0) + (st === 'swim' ? -0.38 : 0) + e.crouchBlend * 0.18;
   const wander = (1 - mb) * (st === 'idle' ? 1 : 0.35);
-  e.headG.rotation.y = Math.sin(t * 0.45 + e.animSeed * 7) * 0.3 * wander;
+  let headYawT = Math.sin(t * 0.45 + e.animSeed * 7) * 0.3 * wander;
+  if (e.aiming && e.cyaw !== undefined) {
+    // look toward the aim direction, clamped relative to the BODY — body itself stays put
+    let rel = e.cyaw - e.group.rotation.y;
+    while (rel > Math.PI) rel -= Math.PI * 2; while (rel < -Math.PI) rel += Math.PI * 2;
+    headYawT = clamp(rel * 0.75, -0.65, 0.65);
+  }
+  e.headG.rotation.y = dampF(e.headG.rotation.y, headYawT, 10, dt);
   e.headG.rotation.z = Math.sin(t * 0.7 + e.animSeed * 3) * 0.04 * (1 - mb);
   const blinkPh = (t + e.animSeed * 13.7) % 3.9;
   const blink = blinkPh < 0.12 ? 0.12 : 1;
-  if (e.eyeL) e.eyeL.scale.y = blink;
-  if (e.eyeR) e.eyeR.scale.y = blink;
+  if (e.lidL) { for (const lid of [e.lidL, e.lidR]) { lid.scale.y = blink; lid.position.y = 0.004 - (1 - blink) * 0.02; } }
+  else { if (e.eyeL) e.eyeL.scale.y = blink; if (e.eyeR) e.eyeR.scale.y = blink; }
   if (e.hairBack) e.hairBack.rotation.x = Math.sin(ph * 0.9 + 1.2) * 0.09 * (0.3 + mb) + mb * 0.16;
   e.lastState = st;
 }
@@ -3064,6 +3295,8 @@ let camYaw = Math.PI, camPitch = -0.12, firstPerson = false, camDist = 6.5;
 let camSens = 1, camHeightAdj = 0;
 try { camSens = parseFloat(localStorage.getItem('emberfall.sens')) || 1; camHeightAdj = parseFloat(localStorage.getItem('emberfall.camH')) || 0; } catch (e) { /* settings optional */ }
 let lockId = null, aimBlend = 0, trauma = 0, fovKick = 0, camTransT = 0;
+let camZoomOff = 0, camPresetDist = 7.2, camPresetH = 0.5, lastCombatT = -99;
+let prevCamYawP = null, prevCamPitchP = 0, swayZ = 0, swayX = 0, fpLandDip = 0, prevVyNow = 0;
 const transFromPos = new THREE.Vector3(), transFromQuat = new THREE.Quaternion();
 let localPos = new THREE.Vector3(0, heightAt(0, 84), 84);
 let invOwnState = null;
@@ -3319,7 +3552,7 @@ document.addEventListener('pointerlockchange', () => {
 document.addEventListener('mousemove', e => {
   if (!locked) return;
   camYaw -= e.movementX * 0.0022 * camSens;
-  camPitch = clamp(camPitch - e.movementY * 0.0022 * camSens, -1.35, 1.35);
+  camPitch = clamp(camPitch - e.movementY * 0.0022 * camSens, -0.95, 1.15);
 });
 canvas.addEventListener('mousedown', e => {
   if (!joined || !locked) return;
@@ -3332,13 +3565,13 @@ canvas.addEventListener('mousedown', e => { if (!locked && joined && e.button ==
 document.addEventListener('mousemove', e => {
   if (dragging && !locked) {
     camYaw -= (e.clientX - lastMX) * 0.005 * camSens;
-    camPitch = clamp(camPitch - (e.clientY - lastMY) * 0.005 * camSens, -1.35, 1.35);
+    camPitch = clamp(camPitch - (e.clientY - lastMY) * 0.005 * camSens, -0.95, 1.15);
     lastMX = e.clientX; lastMY = e.clientY;
   }
 });
 document.addEventListener('mouseup', () => { dragging = false; });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
-document.addEventListener('wheel', e => { if (locked && !firstPerson) camDist = clamp(camDist + Math.sign(e.deltaY) * (aimBlend > 0.5 ? 0.25 : 0.7), 2.6, 11); }, { passive: true });
+document.addEventListener('wheel', e => { if (locked && !firstPerson) camZoomOff = clamp(camZoomOff + Math.sign(e.deltaY) * (aimBlend > 0.5 ? 0.15 : 0.45), -2.6, 3.2); }, { passive: true });
 function selfInv() { return invOwnState?.inv || {}; }
 document.addEventListener('keydown', e => {
   if (e.code === 'Tab') e.preventDefault();
@@ -3433,8 +3666,16 @@ function stepInput(dt) {
   const mx = ((keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0));
   const mz = ((keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0));
   if (ws && ws.readyState === 1) {
+    // P7 channels: camYaw/camPitch = camera; faceYaw = lock-on target yaw (body turns to it
+    // server-side); aiming = RMB held; jump = Space (dodge when combined with Shift).
+    let faceYaw = null;
+    if (lockId !== null && latest) {
+      const lm = latest.monsters.find(m => m.id === lockId);
+      if (lm) faceYaw = Math.atan2(lm.x - localPos.x, lm.z - localPos.z);
+    }
     ws.send(JSON.stringify({
-      type: 'input', yaw: camYaw, pitch: camPitch, mx, mz,
+      type: 'input', camYaw, yaw: camYaw, pitch: camPitch, faceYaw,
+      aiming: mouseRight, jump: keys.has('Space'), mx, mz,
       sprint: keys.has('ShiftLeft') || keys.has('ShiftRight'),
       crouch: keys.has('KeyC') || keys.has('ControlLeft'),
       revive: keys.has('KeyE') && nearDownedAlly(),
@@ -3452,6 +3693,10 @@ function camBlocked(x, y, z, cleared) {
   for (const b of BUILDINGS) {
     const cap = b.kind === 'pillar' ? 4.6 : b.kind === 'dungeonWall' ? 4.4 : 8.6;
     if (x > b.minX - 0.3 && x < b.maxX + 0.3 && z > b.minZ - 0.3 && z < b.maxZ + 0.3 && y < heightAt(b.x, b.z) + cap) return true;
+  }
+  for (const tr of treeColliders) {
+    const dx = x - tr.x, dz = z - tr.z, rr = tr.r + 0.3;
+    if (dx * dx + dz * dz < rr * rr && y < heightAt(tr.x, tr.z) + 5.2) return true;
   }
   if (cleared) for (const dg of DUNGEONS) {
     if (cleared[dg.id]) continue;
@@ -3524,6 +3769,16 @@ function stepCamera(dt, t) {
     const targetFov = 62 + fovKick * 8;
     if (Math.abs(camera.fov - targetFov) > 0.05) { camera.fov = dampF(camera.fov, targetFov, 8, dt); camera.updateProjectionMatrix(); }
     const eye = new THREE.Vector3(localPos.x, Math.max(localPos.y + 1.62 + bobY + camHeightAdj * 0.25, heightAt(localPos.x, localPos.z) + 0.45), localPos.z);
+    // weapon sway follows camera angular velocity; landing dip on touchdown
+    if (prevCamYawP === null) { prevCamYawP = camYaw; prevCamPitchP = camPitch; }
+    const yawDelta = ((camYaw - prevCamYawP + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+    swayZ = dampF(swayZ, clamp(-yawDelta * 2.2, -0.32, 0.32), 7, dt);
+    swayX = dampF(swayX, clamp((camPitch - prevCamPitchP) * 1.5, -0.22, 0.28), 7, dt);
+    const vyN = selfEnt?.vyNow || 0;
+    if (vyN < prevVyNow - 3.2) fpLandDip = 1;
+    prevVyNow = vyN; prevCamYawP = camYaw; prevCamPitchP = camPitch;
+    fpLandDip = dampF(fpLandDip, 0, 3.5, dt);
+    eye.y -= fpLandDip * 0.13;
     camera.position.copy(eye);
     camera.rotation.order = 'YXZ';
     camera.rotation.y = camYaw + Math.PI;
@@ -3537,7 +3792,8 @@ function stepCamera(dt, t) {
       const swingCurve = Math.sin(fpSwing * Math.PI);
       armG.position.set(0.38 - swingCurve * 0.14, -0.34 + Math.sin(headBob) * 0.012 - swingCurve * 0.08 + fpCast * 0.1, -0.55 - swingCurve * 0.18);
       armG.rotation.x = -swingCurve * 1.5 - fpCast * 0.7 + Math.sin(headBob) * 0.03;
-      armG.rotation.z = swingCurve * 0.5;
+      armG.rotation.z = swingCurve * 0.5 + swayZ;
+      armG.rotation.x += swayX;
       const useSword = fpSwing > 0.25;
       armG.userData.sword.visible = useSword;
       armG.userData.staff.visible = !useSword || fpCast > 0.2;
@@ -3554,17 +3810,32 @@ function stepCamera(dt, t) {
     }
   } else {
     const cp = Math.cos(camPitch), sp = Math.sin(camPitch);
-    const back = new THREE.Vector3(Math.sin(camYaw) * cp, -sp, Math.cos(camYaw) * cp);
+    // ── P7 camera: forward = view/aim direction; camera sits BEHIND the pivot ──
+    // (P6 bug: `back` held the forward vector, parking the camera in front of the
+    //  character’s face. Fixed at the math level — camera = pivot − forward·dist.)
+    const fwd = new THREE.Vector3(Math.sin(camYaw) * cp, sp, Math.cos(camYaw) * cp);
     const right = new THREE.Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw));
+    if (prevCamYawP === null) { prevCamYawP = camYaw; prevCamPitchP = camPitch; }
+    prevCamYawP = camYaw; prevCamPitchP = camPitch;
+    // presets: exploration / combat / aiming, smoothly blended
+    let nearMonster = false;
+    if (latest) for (const m of latest.monsters) { if (!m.dead && Math.hypot(m.x - localPos.x, m.z - localPos.z) < 13) { nearMonster = true; break; } }
+    if (nearMonster || lockId !== null) lastCombatT = t;
+    const aimingNow = aimBlend > 0.4;
+    const inCombat = (t - lastCombatT) < 5 || lockId !== null;
+    const presetD = aimingNow ? 3.0 : inCombat ? 5.0 : 7.2;
+    const presetH = aimingNow ? 0.05 : inCombat ? 0.18 : 0.5;
+    camPresetDist = dampF(camPresetDist, presetD, 4, dt);
+    camPresetH = dampF(camPresetH, presetH, 4, dt);
+    const distEff = clamp(camPresetDist + camZoomOff, 2.2, 11);
     const crouchDip = keys.has('KeyC') ? 0.5 : 0;
-    const distEff = lerp(camDist, 3.3, aimBlend);
     const pivot = new THREE.Vector3(
-      localPos.x + right.x * aimBlend * 0.85,
-      localPos.y + 1.72 + camHeightAdj - crouchDip,
-      localPos.z + right.z * aimBlend * 0.85
+      localPos.x + right.x * aimBlend * 0.8,
+      localPos.y + 1.58 + camHeightAdj + camPresetH - crouchDip,
+      localPos.z + right.z * aimBlend * 0.8
     );
-    const desired = pivot.clone().addScaledVector(back, distEff);
-    // ── analytic collision: march from the shoulder outward, stop before walls/terrain ──
+    const desired = pivot.clone().addScaledVector(fwd, -distEff);
+    // analytic collision: march pivot → desired, stop before terrain/buildings/gates/trees
     const dirV = desired.clone().sub(pivot);
     const len = dirV.length();
     const steps = Math.max(1, Math.ceil(len / 0.4));
@@ -3572,20 +3843,19 @@ function stepCamera(dt, t) {
     const cleared = latest?.dungeons?.cleared;
     for (let i = 1; i <= steps; i++) {
       const p = pivot.clone().addScaledVector(dirV, i / steps);
-      if (camBlocked(p.x, p.y, p.z, cleared)) { frac = Math.max(0.12, (i - 1) / steps); break; }
+      if (camBlocked(p.x, p.y, p.z, cleared)) { frac = Math.max(0.14, (i - 1) / steps); break; }
     }
     desired.copy(pivot).addScaledVector(dirV, frac);
     desired.y = Math.max(desired.y, heightAt(desired.x, desired.z) + 0.55, localPos.y + 0.9 + camHeightAdj * 0.4);
     if (camSmooth.distanceTo(desired) > 34) camSmooth.copy(desired); // respawn/teleport snap
-    const k = 1 - Math.exp(-14 * dt);
-    camSmooth.lerp(desired, k);
+    // asymmetric smoothing: obstruction return is brisk, approach is gentle (no snapping)
+    const rate = desired.distanceTo(pivot) > camSmooth.distanceTo(pivot) + 0.05 ? 9 : 15;
+    camSmooth.lerp(desired, 1 - Math.exp(-rate * dt));
     camera.position.copy(camSmooth);
-    const look = new THREE.Vector3(
-      localPos.x + Math.sin(camYaw) * 2.2 * cp + right.x * aimBlend * 0.9,
-      localPos.y + 1.75 + camHeightAdj * 0.5 + Math.sin(camPitch) * 4.5,
-      localPos.z + Math.cos(camYaw) * 2.2 * cp + right.z * aimBlend * 0.9
-    );
-    if (lockEnt) look.lerp(lockVec.set(lockEnt.tx, lockEnt.ty + 1.7, lockEnt.tz), 0.78);
+    const lookAhead = aimingNow ? 7 : 3.2;
+    const look = pivot.clone().addScaledVector(fwd, lookAhead);
+    look.y += 0.22;
+    if (lockEnt) look.lerp(lockVec.set(lockEnt.tx, lockEnt.ty + 1.7, lockEnt.tz), 0.8);
     camera.lookAt(look);
     camera.rotation.z += Math.sin(headBob * 0.5) * 0.004 * (moving ? 1 : 0);
     const targetFov = (sprinting ? 68 : 62) - aimBlend * 7 + fovKick * 9;
@@ -3622,6 +3892,11 @@ function stepCamera(dt, t) {
   }
 }
 function ease01(x) { return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2; }
+window.__emberfall = {
+  camera, playerEnts, monsterEnts, camBlocked, treeColliders,
+  get state() { return { camYaw, camPitch, firstPerson, lockId, camZoomOff, camPresetDist: Math.round(camPresetDist * 100) / 100, localPos: { x: localPos.x, y: localPos.y, z: localPos.z }, aimBlend }; },
+  setCamYaw(v) { camYaw = v; }, setLocked(v) { locked = v; },
+};
 
 // ───────────────────────── pause / quality / lobby wiring ─────────────────────────
 function applyQuality(q) {
@@ -3661,10 +3936,10 @@ $('joinBtn').addEventListener('click', () => startPlay($('roomInput').value.trim
 // stages fixed-camera tableaux of the actual game models for visual QA / before-after evidence.
 const SHOWCASE = (() => {
   const params = new URLSearchParams(location.search);
-  const NAMES = { player: 1, hero: 1, thornback: 2, beast: 2, knight: 3, wraith: 4, ghost: 4, camp: 5, forest: 6, woods: 6, ashwick: 7, village: 7, velhaven: 8, town: 8, combat: 9, battle: 9, firstperson: 10, fp: 10, frostmere: 11, vale: 12, sunken: 12, crypt: 13, dungeon: 13, den: 14, pet: 15, companion: 15, fox: 15, blackroot: 16, ancient: 17, highlands: 18 };
+  const NAMES = { player: 1, hero: 1, thornback: 2, beast: 2, knight: 3, wraith: 4, ghost: 4, camp: 5, forest: 6, woods: 6, ashwick: 7, village: 7, velhaven: 8, town: 8, combat: 9, battle: 9, firstperson: 10, fp: 10, frostmere: 11, vale: 12, sunken: 12, crypt: 13, dungeon: 13, den: 14, pet: 15, companion: 15, fox: 15, blackroot: 16, ancient: 17, highlands: 18, night: 19, face: 20, closeup: 20, portrait: 20 };
   let shot = null;
   const raw = params.get('shot') || params.get('showcase');
-  if (raw !== null) { const n = parseInt(raw, 10); shot = (Number.isFinite(n) && n >= 1 && n <= 18) ? n : (NAMES[String(raw).toLowerCase()] || 1); }
+  if (raw !== null) { const n = parseInt(raw, 10); shot = (Number.isFinite(n) && n >= 1 && n <= 20) ? n : (NAMES[String(raw).toLowerCase()] || 1); }
   if (shot === null) return { on: false };
   const style = document.createElement('style');
   style.textContent = 'body > *:not(#game) { display: none !important; }';
@@ -3797,6 +4072,18 @@ const SHOWCASE = (() => {
       const gy = heightAt(185, 165);
       setCam(197, gy + 3.6, 149, 181, gy + 2.0, 161);
       break; }
+    case 19: { // Velhaven street at night — torches + lamp-lit windows
+      worldTime = 0.8;
+      guardAt(63, -44, 3.4, 'idle');
+      heroAt(65, -41, 0.2, 'cast');
+      const gy = heightAt(66, -52);
+      setCam(66, gy + 2.7, -29, 64.5, gy + 1.9, -48);
+      break; }
+    case 20: { // face close-up — eyes/lids/glint, fringe, cloth detail
+      heroAt(0, 82, 0.9, 'idle');
+      const gy = heightAt(0, 82);
+      setCam(0.72, gy + 1.74, 82.62, 0.05, gy + 1.63, 82.12);
+      break; }
     case 10: { // first-person: arm + staff frame the knight down the camp road
       knightAt(-4, 68, 2.9, 'idle');
       heroAt(6.5, 76, -0.6, 'idle');
@@ -3909,6 +4196,13 @@ function animate() {
   // campfire flicker + flames
   campfireLight.intensity = 2.1 + Math.sin(t * 11) * 0.35 + Math.sin(t * 23.7) * 0.22;
   campfireFlames.forEach((f, i) => { const s = 1 + Math.sin(t * 9 + i * 2) * 0.12; f.scale.set(s, 1 + Math.sin(t * 13 + i) * 0.18, s); });
+  stepSmoke(dt, t);
+  torchFlames.forEach((fl, i) => {
+    if (fl.isSprite) { const s2 = 2.2 + Math.sin(t * 11 + i * 1.7) * 0.35; fl.scale.set(s2, s2, 1); }
+    else { const s2 = 1 + Math.sin(t * 13 + i * 2.3) * 0.18; fl.scale.set(s2, 1 + Math.sin(t * 17 + i) * 0.22, s2); }
+  });
+  if (waterfallMat?.map) waterfallMat.map.offset.y -= dt * 1.1;
+  if (waterfallFoam) { const fs = 1 + Math.sin(t * 2.6) * 0.08; waterfallFoam.scale.set(fs, fs, 1); }
   emberTimer -= dt;
   if (emberTimer <= 0) {
     emberTimer = 0.4;

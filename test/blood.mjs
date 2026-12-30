@@ -108,10 +108,12 @@ if (mode === 'test') {
 if (mode === 'diff') {
   // Independent JS mirrors of the server formulas (server/index.js). The Blood
   // implementations must agree with these on every scenario.
-  const jsMonsterDamage = (base, kind, element, weak, slowed, blocked) => {
+  const jsMonsterDamage = (base, kind, element, weak, resist, slowed, rooted, blocked) => {
     let d = base;
     if (element === weak) d *= 1.5;
+    if (element === resist) d *= 0.6;
     if (slowed) d *= 1.25;
+    if (rooted) d *= 1.15;
     if (kind === 'knight' && element !== 'lightning' && blocked) d *= 0.35;
     return d;
   };
@@ -133,10 +135,12 @@ if (mode === 'diff') {
   if (!defineAll(blood)) process.exit(1);
   const scenarios = [
     // [label, Blood expr, JS expected, tolerance]
-    ['fire vs thornback weakness', 'monster_damage(32.0, .Thornback, .Fire, false, false)', jsMonsterDamage(32, 'thornback', 'fire', 'fire', false, false), 1e-9],
-    ['knight frontal block', 'monster_damage(24.0, .Knight, .Physical, false, true)', jsMonsterDamage(24, 'knight', 'physical', 'lightning', false, true), 1e-9],
-    ['lightning ignores block, slowed bonus', 'monster_damage(75.0, .Knight, .Lightning, true, true)', jsMonsterDamage(75, 'knight', 'lightning', 'lightning', true, true), 1e-9],
-    ['wraith frost no bonus', 'monster_damage(20.0, .Wraith, .Frost, false, false)', jsMonsterDamage(20, 'wraith', 'frost', 'lightning', false, false), 1e-9],
+    ['fire vs thornback weakness', 'monster_damage(32.0, .Thornback, .Fire, false, false, false)', jsMonsterDamage(32, 'thornback', 'fire', 'fire', 'frost', false, false, false), 1e-9],
+    ['knight frontal block (resist + shield)', 'monster_damage(24.0, .Knight, .Physical, false, false, true)', jsMonsterDamage(24, 'knight', 'physical', 'lightning', 'physical', false, false, true), 1e-9],
+    ['lightning ignores block, slowed bonus', 'monster_damage(75.0, .Knight, .Lightning, true, false, true)', jsMonsterDamage(75, 'knight', 'lightning', 'lightning', 'physical', true, false, true), 1e-9],
+    ['wraith frost no bonus', 'monster_damage(20.0, .Wraith, .Frost, false, false, false)', jsMonsterDamage(20, 'wraith', 'frost', 'lightning', 'fire', false, false, false), 1e-9],
+    ['wraith fire resistance', 'monster_damage(32.0, .Wraith, .Fire, false, false, false)', jsMonsterDamage(32, 'wraith', 'fire', 'lightning', 'fire', false, false, false), 1e-9],
+    ['thornback frost resist + rooted', 'monster_damage(20.0, .Thornback, .Frost, false, true, false)', jsMonsterDamage(20, 'thornback', 'frost', 'fire', 'frost', false, true, false), 1e-9],
     ['suspicion close guard', 'next_suspicion(0.0, true, 5.0, false, false, 1.0)', jsNextSuspicion(0, true, 5, false, false, 1), 1e-9],
     ['suspicion far + disguise decay', 'next_suspicion(50.0, true, 30.0, false, true, 1.0)', jsNextSuspicion(50, true, 30, false, true, 1), 1e-9],
     ['suspicion crouch in town', 'next_suspicion(10.0, true, 8.0, true, false, 2.0)', jsNextSuspicion(10, true, 8, true, false, 2), 1e-9],
@@ -180,7 +184,7 @@ if (mode === 'bench') {
   t = performance.now();
   let last = '';
   for (let i = 0; i < N_BLOOD; i++) {
-    const r = blood.evaluate('monster_damage(32.0, .Thornback, .Fire, true, false)');
+    const r = blood.evaluate('monster_damage(32.0, .Thornback, .Fire, true, false, false)');
     last = r.text;
   }
   const bloodMs = performance.now() - t;
@@ -188,7 +192,7 @@ if (mode === 'bench') {
   blood.evaluate(`pub fn bench_damage(n: u64) -> f64 {
     loop (i: u64 = 0, acc: f64 = 0.0) {
         if i >= n { break acc }
-        continue(i + 1, acc + monster_damage(32.0, .Thornback, .Fire, true, false))
+        continue(i + 1, acc + monster_damage(32.0, .Thornback, .Fire, true, false, false))
     }
 }`);
   t = performance.now();

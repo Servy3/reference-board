@@ -10,6 +10,6 @@ pub fn main() -> u8 {
 /// Cross-module smoke scenario: a fireball (32) vs a Thornback's weakness (×1.5) = 48.
 /// Used by test/blood.mjs bench/diff wiring and the native entry above.
 pub fn smoke_scenario() -> u64 {
-    let d = monster_damage(32.0, .Thornback, .Fire, false, false)
+    let d = monster_damage(32.0, .Thornback, .Fire, false, false, false)
     d.to_u64()
 }
