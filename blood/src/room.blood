@@ -1,0 +1,32 @@
+namespace emberfall
+
+/// HARD RULE: never more than five players in one map instance.
+/// Enforced server-side in JS today; this constant is the Blood source of truth
+/// for the migrated simulation (see docs/migration/04).
+pub const MAX_PLAYERS: u64 = 5
+
+/// A new player may join iff the instance currently holds fewer than MAX_PLAYERS.
+pub fn can_join(current_players: u64) -> bool {
+    current_players < MAX_PLAYERS
+}
+
+/// Spawn slots around Emberfall Camp (mirrors SPAWN_SLOTS in server/index.js).
+pub const SPAWN_XS: [i64; 5] = [-4, 4, -7, 7, 0]
+pub const SPAWN_ZS: [i64; 5] = [84, 86, 78, 80, 90]
+
+pub fn spawn_slot(index: u64) -> (i64, i64) {
+    let i = index % MAX_PLAYERS
+    (SPAWN_XS[i], SPAWN_ZS[i])
+}
+
+/// Player cloak colours (mirrors PLAYER_COLORS in server/index.js).
+pub const PLAYER_COLORS: [u64; 5] = [0xe8643c, 0x3c9be8, 0x53c46a, 0xf2b23e, 0xb47ae0]
+
+pub fn player_color(index: u64) -> u64 {
+    PLAYER_COLORS[index % MAX_PLAYERS]
+}
+
+/// How many join attempts of a full room must be refused: always (capacity is hard).
+pub fn room_full(current_players: u64) -> bool {
+    !can_join(current_players)
+}

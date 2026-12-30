@@ -1,0 +1,74 @@
+namespace emberfall
+
+/// Elements a spell or blow can carry. Mirrors server/index.js element strings:
+/// 'physical' | 'fire' | 'frost' | 'lightning' | 'shadow' | 'heal'.
+@derive(Copy, Eq)
+pub enum Element {
+    Physical
+    Fire
+    Frost
+    Lightning
+    Shadow
+    Heal
+}
+
+/// The three monster families in the prototype (plus the guard, a humanoid).
+@derive(Copy, Eq)
+pub enum MonsterKind {
+    Thornback
+    Knight
+    Wraith
+}
+
+/// Every carryable item. Mirrors the server inventory keys.
+@derive(Copy, Eq)
+pub enum Item {
+    Wood
+    Berry
+    Herb
+    Crystal
+    Metal
+    Meat
+    Hide
+    Essence
+    Potion
+    Tonic
+    Meal
+    Waterskin
+}
+
+/// The spell book. Hydrated from JS spells: 'fire' | 'frost' | 'lightning' | 'heal'.
+@derive(Copy, Eq)
+pub enum Spell {
+    Fire
+    Frost
+    Lightning
+    Heal
+}
+
+/// Euclidean distance on the ground plane (x/z), as used by every range check.
+pub fn dist2d(ax: f64, az: f64, bx: f64, bz: f64) -> f64 {
+    let dx = bx - ax
+    let dz = bz - az
+    (dx * dx + dz * dz).sqrt()
+}
+
+/// Clamp into [lo, hi].
+pub fn clamp_f64(v: f64, lo: f64, hi: f64) -> f64 {
+    std.num.clamp(v, lo, hi)
+}
+
+/// Clamp a vital into [0, 100].
+pub fn clamp_vital(v: f64) -> f64 {
+    std.num.clamp(v, 0.0, 100.0)
+}
+
+/// Rotate `cur` toward `target` by at most `max_step` (radians, wrapped to ±π).
+/// Mirrors turnToward() in server/index.js.
+pub fn turn_toward(cur: f64, target: f64, max_step: f64) -> f64 {
+    let two_pi = 6.283185307179586
+    let d0 = target - cur
+    let d1 = if d0 > 3.141592653589793 { d0 - two_pi } else { d0 }
+    let d = if d1 < -3.141592653589793 { d1 + two_pi } else { d1 }
+    cur + std.num.clamp(d, -max_step, max_step)
+}

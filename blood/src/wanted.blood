@@ -1,0 +1,47 @@
+namespace emberfall
+
+/// Guard eyesight (metres): crouching shrinks it. Mirrors stepWanted.
+pub fn eyesight(crouch: bool) -> f64 {
+    if crouch { 12.0 } else { 24.0 }
+}
+
+/// Suspicion gained per second while seen: 60/s within 9 m, else 26/s;
+/// crouch ×0.4, disguise cloak ×0.35.
+pub fn suspicion_rate(dist: f64, crouch: bool, disguise: bool) -> f64 {
+    let base = if dist < 9.0 { 60.0 } else { 26.0 }
+    let r1 = if crouch { base * 0.4 } else { base }
+    if disguise { r1 * 0.35 } else { r1 }
+}
+
+/// One tick of suspicion. Mirrors the JS: in town it rises while a guard can
+/// see the player and falls 10/s otherwise; outside town it falls 14/s.
+pub fn next_suspicion(cur: f64, in_town_now: bool, nearest_guard_dist: f64, crouch: bool, disguise: bool, dt: f64) -> f64 {
+    if in_town_now {
+        if nearest_guard_dist < eyesight(crouch) {
+            clamp_vital(cur + suspicion_rate(nearest_guard_dist, crouch, disguise) * dt)
+        } else {
+            clamp_vital(cur - 10.0 * dt)
+        }
+    } else {
+        clamp_vital(cur - 14.0 * dt)
+    }
+}
+
+/// Full suspicion with no wanted level yet → recognised at ★1.
+pub fn recognise(wanted: u64, suspicion: f64) -> u64 {
+    if wanted == 0 && suspicion >= 100.0 { 1 } else { wanted }
+}
+
+/// Wanted decay: after 16 s hidden outside town with no guard near, drop a star.
+pub fn decayed_wanted(wanted: u64, hide_seconds: f64, guard_near: bool) -> u64 {
+    if wanted > 0 && hide_seconds > 16.0 && !guard_near {
+        wanted - 1
+    } else {
+        wanted
+    }
+}
+
+/// Guards engage a player who is wanted (★≥1) or has suspicion ≥ 55.
+pub fn guard_engaged(wanted: u64, suspicion: f64) -> bool {
+    wanted >= 1 || suspicion >= 55.0
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "emberfall"
+    entry: "emberfall.main"
+    caps: []
+    test_caps: []
+}

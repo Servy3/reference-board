@@ -1,0 +1,20 @@
+namespace emberfall
+
+test "dist2d is euclidean" {
+    assert (dist2d(0.0, 0.0, 3.0, 4.0) - 5.0).abs() < 0.000001
+    assert (dist2d(-2.0, 5.0, -2.0, 5.0)).abs() < 0.000001
+    assert (dist2d(0.0, 0.0, -6.0, 8.0) - 10.0).abs() < 0.000001
+}
+
+test "turn_toward wraps the short way" {
+    assert (turn_toward(0.0, 1.0, 0.5) - 0.5).abs() < 0.000001
+    assert (turn_toward(0.0, -1.0, 0.5) + 0.5).abs() < 0.000001
+    assert (turn_toward(3.0, -3.0, 0.5) - 3.283185307179586).abs() < 0.000001
+    assert (turn_toward(1.0, 1.2, 5.0) - 1.2).abs() < 0.000001
+}
+
+test "clamp_vital bounds 0..100" {
+    assert clamp_vital(-5.0) == 0.0
+    assert clamp_vital(150.0) == 100.0
+    assert clamp_vital(42.5) == 42.5
+}

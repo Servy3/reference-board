@@ -1,0 +1,24 @@
+namespace emberfall
+
+/// World extent: x/z in [−120, 120] (mirrors shared/world.js).
+pub const WORLD_SIZE: f64 = 240.0
+
+/// Inside Velhaven's walls (town centre 66, −52, radius 34).
+pub fn in_town(x: f64, z: f64) -> bool {
+    dist2d(x, z, 66.0, -52.0) < 34.0
+}
+
+/// The snowy north ridge (z < −82): warmth drains there.
+pub fn in_snow(z: f64) -> bool {
+    z < -82.0
+}
+
+/// Near a ward-fire: Emberfall Camp (0, 82, r 9) or the Ashwick fire (−12, −38, r 8).
+pub fn near_campfire(x: f64, z: f64) -> bool {
+    dist2d(x, z, 0.0, 82.0) < 9.0 || dist2d(x, z, -12.0, -38.0) < 8.0
+}
+
+/// Clamp a position component into the world bounds (server does this per tick).
+pub fn clamp_world(v: f64) -> f64 {
+    std.num.clamp(v, -118.0, 118.0)
+}

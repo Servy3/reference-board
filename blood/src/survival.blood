@@ -1,0 +1,90 @@
+namespace emberfall
+
+/// The survival vitals block. Mirrors the per-player fields in server/index.js.
+@derive(Copy)
+pub struct Vitals {
+    pub hp: f64
+    pub stamina: f64
+    pub hunger: f64
+    pub thirst: f64
+    pub warmth: f64
+    pub mana: f64
+    pub durability: f64
+}
+
+pub fn fresh_vitals() -> Vitals {
+    Vitals { hp: 100.0, stamina: 100.0, hunger: 85.0, thirst: 85.0, warmth: 100.0, mana: 100.0, durability: 100.0 }
+}
+
+/// One simulation tick of survival drains. Rates mirror Room.step:
+/// hunger −0.32/s, thirst −0.45/s, mana +4/s (cap 100), warmth snow −2.2/s /
+/// campfire +14/s / else +1.2/s, starvation −1.4 hp/s floored at 1.
+pub fn Vitals.tick(mut v: Vitals, dt: f64, snowy: bool, near_fire: bool) {
+    v.hunger = clamp_vital(v.hunger - 0.32 * dt)
+    v.thirst = clamp_vital(v.thirst - 0.45 * dt)
+    v.mana = clamp_vital(v.mana + 4.0 * dt)
+    if snowy && !near_fire {
+        v.warmth = std.num.max(0.0, v.warmth - 2.2 * dt)
+    } else if near_fire {
+        v.warmth = clamp_vital(v.warmth + 14.0 * dt)
+    } else {
+        v.warmth = clamp_vital(v.warmth + 1.2 * dt)
+    }
+    if v.hunger <= 0.0 || v.thirst <= 0.0 || v.warmth <= 0.0 {
+        let damaged = v.hp - 1.4 * dt
+        v.hp = if damaged < 1.0 { 1.0 } else { damaged }
+    }
+}
+
+/// Sprint is only “wanting” with input, movement and stamina in reserve (JS rule).
+pub fn sprint_active(input_sprint: bool, moving: bool, stamina: f64) -> bool {
+    input_sprint && moving && stamina > 2.0
+}
+
+/// Stamina drain/regen: −14/s sprinting, else +16/s, clamped [0, 100].
+pub fn stamina_after(stamina: f64, sprinting: bool, dt: f64) -> f64 {
+    if sprinting {
+        clamp_vital(stamina - 14.0 * dt)
+    } else {
+        clamp_vital(stamina + 16.0 * dt)
+    }
+}
+
+/// Eat one item. Amounts mirror Room.useItem.
+pub fn Vitals.eat(mut v: Vitals, item: Item) {
+    match item {
+        .Berry => { v.hunger = clamp_vital(v.hunger + 22.0) }
+        .Meal => {
+            v.hunger = clamp_vital(v.hunger + 55.0)
+            v.hp = clamp_vital(v.hp + 15.0)
+        }
+        .Meat => { v.hunger = clamp_vital(v.hunger + 12.0) }
+        _ => {}
+    }
+}
+
+/// Drink one waterskin (+55 thirst).
+pub fn Vitals.drink(mut v: Vitals) {
+    v.thirst = clamp_vital(v.thirst + 55.0)
+}
+
+/// Drink a healing potion (+50 hp).
+pub fn Vitals.apply_potion(mut v: Vitals) {
+    v.hp = clamp_vital(v.hp + 50.0)
+}
+
+/// Drink a mana tonic (+60 mana).
+pub fn Vitals.apply_tonic(mut v: Vitals) {
+    v.mana = clamp_vital(v.mana + 60.0)
+}
+
+/// Heal spell: +55 to the caster, +40 to allies (handled by caller choosing amount).
+pub fn Vitals.heal_by(mut v: Vitals, amount: f64) {
+    v.hp = clamp_vital(v.hp + amount)
+}
+
+/// Blade durability lost per successful hit (JS melee: −2, floored at 5).
+pub fn durability_after_hit(durability: f64) -> f64 {
+    let d = durability - 2.0
+    if d < 5.0 { 5.0 } else { d }
+}

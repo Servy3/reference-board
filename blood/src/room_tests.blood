@@ -1,0 +1,22 @@
+namespace emberfall
+
+test "five player cap is hard" {
+    assert MAX_PLAYERS == 5
+    assert can_join(0)
+    assert can_join(4)
+    assert !can_join(5)
+    assert !can_join(6)
+    assert room_full(5)
+    assert !room_full(4)
+}
+
+test "spawn slots and colours cycle by slot" {
+    let (x0, z0) = spawn_slot(0)
+    assert x0 == -4 && z0 == 84
+    let (x4, z4) = spawn_slot(4)
+    assert x4 == 0 && z4 == 90
+    let (x5, z5) = spawn_slot(5)
+    assert x5 == x0 && z5 == z0
+    assert player_color(0) == 0xe8643c
+    assert player_color(5) == player_color(0)
+}

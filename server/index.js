@@ -10,6 +10,7 @@ import {
   heightAt, collideBuildings, inTown, inSnow, nearCampfire,
   NODE_SPawns, MONSTER_HOME, TOWN_PATROL, MAX_PLAYERS, BUILDINGS,
 } from '../shared/world.js';
+import { initBloodShadow, shadowMonsterDamage, bloodShadowEnabled, shadowStats } from './bloodBridge.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(__dirname, '..', 'dist');
@@ -108,9 +109,15 @@ class Room {
     let d = dmg;
     if (element === MONSTER_DEFS[m.kind].weak) d *= 1.5;
     if (m.slow > 0) d *= 1.25;
+    let frontalBlocked = false;
     if (m.kind === 'knight' && element !== 'lightning' && attacker) {
       const facingDot = Math.cos(Math.atan2(attacker.x - m.x, attacker.z - m.z) - m.yaw);
-      if (facingDot > 0.4) d *= 0.35; // shield block from the front
+      if (facingDot > 0.4) { d *= 0.35; frontalBlocked = true; } // shield block from the front
+    }
+    // Blood migration shadow mode (docs/migration): Blood recomputes the same
+    // damage for verification only; the JS value above stays authoritative.
+    if (bloodShadowEnabled() && attacker) {
+      shadowMonsterDamage(dmg, m.kind, element, m.slow > 0, frontalBlocked, d);
     }
     m.hp -= d; m.flash = 0.15;
     if (attacker) m.targetId = attacker.id;
@@ -571,7 +578,7 @@ function getRoom(code) {
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml' };
 const server = http.createServer((req, res) => {
   const url = req.url.split('?')[0];
-  if (url === '/healthz') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ ok: true, rooms: rooms.size, players: [...rooms.values()].reduce((s, r) => s + r.players.size, 0) })); }
+  if (url === '/healthz') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ ok: true, rooms: rooms.size, players: [...rooms.values()].reduce((s, r) => s + r.players.size, 0), bloodShadow: shadowStats })); }
   const file = url === '/' ? '/index.html' : url;
   const full = path.join(DIST, file);
   if (!full.startsWith(DIST) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
@@ -630,4 +637,6 @@ setInterval(() => {
 }, SNAP_MS);
 
 server.listen(PORT, '0.0.0.0', () => console.log(`EMBERFALL server on :${PORT} (max ${MAX_PLAYERS} players/instance)`));
+// Blood shadow mode is opt-in (EMBERFALL_BLOOD_SHADOW=1) and never blocks startup.
+if (bloodShadowEnabled()) initBloodShadow();
 export { Room, rooms, getRoom, MAX_PLAYERS };

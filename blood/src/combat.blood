@@ -1,0 +1,60 @@
+namespace emberfall
+
+/// The element each monster family is weak to (×1.5 damage).
+/// Mirrors MONSTER_DEFS in server/index.js.
+pub fn weak_element(kind: MonsterKind) -> Element {
+    match kind {
+        .Thornback => .Fire
+        .Knight => .Lightning
+        .Wraith => .Lightning
+    }
+}
+
+@derive(Copy)
+pub struct SpellStats {
+    pub cost: u64
+    pub cd: f64
+    pub dmg: f64
+}
+
+/// Mana cost / cooldown (seconds) / damage per spell. Mirrors castSpell() defs.
+pub fn spell_stats(spell: Spell) -> SpellStats {
+    match spell {
+        .Fire => SpellStats { cost: 15, cd: 0.7, dmg: 32.0 }
+        .Frost => SpellStats { cost: 15, cd: 0.9, dmg: 20.0 }
+        .Lightning => SpellStats { cost: 30, cd: 2.4, dmg: 75.0 }
+        .Heal => SpellStats { cost: 25, cd: 4.0, dmg: 0.0 }
+    }
+}
+
+pub fn spell_dmg(spell: Spell) -> f64 {
+    spell_stats(spell).dmg
+}
+
+pub fn spell_cost(spell: Spell) -> u64 {
+    spell_stats(spell).cost
+}
+
+/// Base damages from the JS simulation.
+pub const MELEE_DMG: f64 = 24.0
+pub const GUARD_DMG: f64 = 13.0
+pub const WRAITH_BOLT_DMG: f64 = 18.0
+
+/// Damage a monster takes. Mirrors Room.damageMonster in server/index.js:
+/// weakness ×1.5, chilled (slowed) ×1.25, knight frontal shield block ×0.35
+/// (lightning ignores the block).
+pub fn monster_damage(base: f64, kind: MonsterKind, element: Element, slowed: bool, frontal_blocked: bool) -> f64 {
+    let d1 = if element == weak_element(kind) { base * 1.5 } else { base }
+    let d2 = if slowed { d1 * 1.25 } else { d1 }
+    let blocked = kind == .Knight && element != .Lightning && frontal_blocked
+    if blocked { d2 * 0.35 } else { d2 }
+}
+
+/// Mirror of the JS shield-block test: the attacker is in the knight's front arc
+/// when cos(atan2(dx, dz) - knight_yaw) > 0.4.
+pub fn in_front_arc(dot: f64) -> bool {
+    dot > 0.4
+}
+
+/// Burn damage per second while a monster burns (fire DoT in JS: 5 hp/s).
+pub const BURN_DPS: f64 = 5.0

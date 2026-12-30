@@ -65,3 +65,26 @@ final shipped title. Characters/monsters are procedurally animated stylised mode
 facial rigs yet), audio is synthesised, and the world is one handcrafted region module. The
 production roadmap (UE5/Unity decision gate, full kingdom, instanced dungeons, recorded score,
 persistent saves) is documented in `docs/` — nothing from the brief was silently dropped.
+
+## Blood migration (in progress, JS fallback intact)
+
+EMBERFALL's simulation core is being migrated to the [Blood language](https://github.com/anomalyco/blood)
+gradually, behind equivalence gates — the JavaScript prototype above remains fully playable and is
+the fallback at every step. Migration reports live in `docs/migration/` (environment,
+compatibility, architecture audit, migration architecture, roadmap/gates, performance).
+
+What works today:
+
+- `blood/src/*.blood` — the pure sim core (combat damage, inventory, crafting, survival, wanted,
+  mission, room rules incl. the 5-player cap, world predicates, AI decisions) passes the real
+  Blood compiler checker and 34 Blood tests.
+- Differential harness proves Blood and JS produce identical results:
+  `node test/blood.mjs check|test|diff|bench`
+- Opt-in shadow mode runs live Blood damage checks *inside* the real server (JS stays
+  authoritative, mismatches surfaced at `/healthz`): `EMBERFALL_BLOOD_SHADOW=1 npm start`
+  then `node test/blood-integration.mjs`.
+- `blood-lab.html` demos the Blood compiler in a browser tab (needs internet for the CDN build).
+
+Compiled native/WASM-target builds need a dev machine with the `blood` toolchain + Clang 16+
+(doc 01); interpreted-REPL numbers are benchmarked honestly in doc 06 and rule out per-hit
+REPL bridging — compiled modules are the production path.

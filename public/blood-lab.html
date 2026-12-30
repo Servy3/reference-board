@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>EMBERFALL Blood Lab — Three.js/WebAssembly integration experiment</title>
+<style>
+  body { background:#0d1020; color:#f5e9d0; font-family:Georgia,serif; margin:0; padding:24px; }
+  h1 { color:#f2b23e; letter-spacing:.1em; }
+  code, pre { background:#161b33; border-radius:8px; }
+  pre { padding:16px; overflow:auto; font-size:14px; line-height:1.5; }
+  .ok { color:#9fd8a8; } .bad { color:#ff9a8a; }
+</style>
+</head>
+<body>
+<h1>🩸 EMBERFALL × Blood Lab</h1>
+<p>Experimental page: loads the real Blood compiler as WebAssembly in your browser
+(<code>@sigmasd/blood-wasm@0.0.25</code>, main-thread “direct” build), checks a program with it,
+and evaluates the same damage formula the game server uses. The production game does <b>not</b>
+depend on this page — see <code>docs/migration/</code> in the repository.</p>
+<pre id="out">loading compiler…</pre>
+<script type="module">
+const out = document.getElementById('out');
+const log = (s, cls) => { out.textContent += s + '\n'; if (cls) out.className = cls; };
+try {
+  const { load } = await import('https://cdn.jsdelivr.net/npm/@sigmasd/blood-wasm@0.0.25/dist/direct.js');
+  log('compiler wasm module fetched via CDN…');
+  const blood = await load();
+  log(`compiler ready (holding ${(blood.memory / 1048576).toFixed(0)} MiB). Checking a program with the real Blood checker…`);
+
+  const program = `
+pub fn monster_damage(base: f64, weakness_num: f64, slowed: bool, blocked: bool) -> f64 {
+    let d1 = base * weakness_num
+    let d2 = if slowed { d1 * 1.25 } else { d1 }
+    if blocked { d2 * 0.35 } else { d2 }
+}
+
+pub fn main() -> u8 { 0 }
+`;
+  const report = blood.check(program);
+  log(`check ok = ${report.ok} — ${report.text.trim()}`, report.ok ? 'ok' : 'bad');
+
+  blood.evaluate(program);
+  const r = blood.evaluate('monster_damage(32.0, 1.5, true, false)');
+  log(`evaluate monster_damage(32, ×1.5 fire weakness, slowed) = ${r.text} (expected 60)`, r.text === '60.0' ? 'ok' : 'bad');
+  log('If you can read this, Blood-in-the-browser (Three.js-side WASM) works end to end.');
+} catch (e) {
+  log('Blood lab failed to start in this browser/context: ' + (e && e.message ? e.message : e), 'bad');
+  log('This experiment needs internet access to the jsdelivr CDN. The game itself is unaffected.');
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,55 @@
+namespace emberfall
+
+test "tick drains hunger and thirst, regens mana" {
+    let v = fresh_vitals()
+    v.mana = 50.0
+    v.tick(10.0, false, false)
+    assert (v.hunger - 81.8).abs() < 0.000001
+    assert (v.thirst - 80.5).abs() < 0.000001
+    assert (v.mana - 90.0).abs() < 0.000001
+}
+
+test "snow drains warmth, campfire restores it" {
+    let v = fresh_vitals()
+    v.warmth = 50.0
+    v.tick(10.0, true, false)
+    assert (v.warmth - 28.0).abs() < 0.000001
+    v.tick(10.0, true, true)
+    assert (v.warmth - 100.0).abs() < 0.000001
+}
+
+test "starvation damages but never below 1 hp" {
+    let v = fresh_vitals()
+    v.hunger = 0.0
+    v.hp = 3.0
+    v.tick(10.0, false, false)
+    assert v.hp == 1.0
+}
+
+test "eating and drinking restore the right vitals" {
+    let v = fresh_vitals()
+    v.hunger = 10.0
+    v.thirst = 10.0
+    v.hp = 40.0
+    v.eat(.Meal)
+    assert (v.hunger - 65.0).abs() < 0.000001
+    assert (v.hp - 55.0).abs() < 0.000001
+    v.drink()
+    assert (v.thirst - 65.0).abs() < 0.000001
+    v.apply_potion()
+    assert (v.hp - 100.0).abs() < 0.000001
+}
+
+test "sprint needs stamina above 2" {
+    assert sprint_active(true, true, 50.0)
+    assert !sprint_active(true, true, 2.0)
+    assert !sprint_active(true, false, 50.0)
+    assert (stamina_after(50.0, true, 1.0) - 36.0).abs() < 0.000001
+    assert (stamina_after(50.0, false, 1.0) - 66.0).abs() < 0.000001
+}
+
+test "durability floors at 5" {
+    assert durability_after_hit(100.0) == 98.0
+    assert durability_after_hit(6.0) == 5.0
+    assert durability_after_hit(5.0) == 5.0
+}

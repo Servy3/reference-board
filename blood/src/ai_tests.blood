@@ -1,0 +1,26 @@
+namespace emberfall
+
+test "wraith keeps distance and casts in range" {
+    assert decide_monster(.Wraith, 30.0, true, 0.0, 0.0, 24.0) == .Chase
+    assert decide_monster(.Wraith, 5.0, true, 0.0, 0.0, 24.0) == .Cast
+    assert decide_monster(.Wraith, 5.0, true, 0.0, 1.0, 24.0) == .Chase
+}
+
+test "ground monsters chase then attack" {
+    assert decide_monster(.Thornback, 20.0, true, 0.0, 0.0, 4.2) == .Chase
+    assert decide_monster(.Thornback, 3.0, true, 0.0, 0.0, 4.2) == .Attack
+    assert decide_monster(.Knight, 2.0, true, 0.0, 0.0, 3.0) == .Attack
+}
+
+test "leash and no-target idle" {
+    assert decide_monster(.Thornback, 3.0, true, 60.0, 0.0, 4.2) == .Idle
+    assert decide_monster(.Thornback, 3.0, false, 0.0, 0.0, 4.2) == .Idle
+}
+
+test "guards patrol chase attack" {
+    assert decide_guard(1.0, false) == .Patrol
+    assert decide_guard(10.0, true) == .Chase
+    assert decide_guard(2.0, true) == .Attack
+    assert attack_cooldown(.Thornback) == 2.6
+    assert attack_cooldown(.Wraith) == 2.3
+}

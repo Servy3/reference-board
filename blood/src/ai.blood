@@ -1,0 +1,62 @@
+namespace emberfall
+
+@derive(Copy, Eq)
+pub enum MonsterAction {
+    Idle
+    Chase
+    Attack
+    Cast
+}
+
+/// Monster territory leash: beyond 55 m from home a monster breaks off (JS rule).
+pub const LEASH: f64 = 55.0
+
+/// Per-tick monster decision. Mirrors the server AI branches:
+/// - no target or beyond leash → Idle (wander happens on the JS/host side)
+/// - Wraith: keeps ≥9 m, casts shadow bolts within 26 m when its cooldown is ready
+/// - ground monsters: chase until inside `attack_range * 0.9`, then Attack
+pub fn decide_monster(kind: MonsterKind, dist: f64, has_target: bool, home_dist: f64, atk_cd: f64, attack_range: f64) -> MonsterAction {
+    if !has_target || home_dist >= LEASH {
+        .Idle
+    } else if kind == .Wraith {
+        if dist > 9.0 {
+            .Chase
+        } else if dist < 26.0 && atk_cd <= 0.0 {
+            .Cast
+        } else {
+            .Chase
+        }
+    } else if dist > attack_range * 0.9 {
+        .Chase
+    } else {
+        .Attack
+    }
+}
+
+@derive(Copy, Eq)
+pub enum GuardAction {
+    Patrol
+    Chase
+    Attack
+}
+
+/// Guard decision once engagement is known (see guard_engaged in wanted.blood):
+/// strike inside 2.3 m, pursue otherwise; unengaged guards patrol waypoints.
+pub fn decide_guard(dist: f64, engaged: bool) -> GuardAction {
+    if !engaged {
+        .Patrol
+    } else if dist > 2.3 {
+        .Chase
+    } else {
+        .Attack
+    }
+}
+
+/// Monster attack cooldowns (seconds, mirrors server behaviour).
+pub fn attack_cooldown(kind: MonsterKind) -> f64 {
+    match kind {
+        .Thornback => 2.6
+        .Knight => 1.5
+        .Wraith => 2.3
+    }
+}

@@ -1,0 +1,34 @@
+namespace emberfall
+
+test "full mission arc mirrors the JS stages" {
+    let s = 0
+    assert stage_after_reach_bell(s, 20.0) == 0
+    s = stage_after_reach_bell(s, 10.0)
+    assert s == 1
+    let c = crystals_after(s, 0)
+    assert c == 1
+    assert stage_after_crystal(s, c) == 1
+    c = crystals_after(s, c)
+    c = crystals_after(s, c)
+    assert c == 3
+    s = stage_after_crystal(s, c)
+    assert s == 2
+    assert stage_after_boss(s, .Other) == 2
+    s = stage_after_boss(s, .BossBeast)
+    assert s == 3
+    s = stage_after_boss(s, .Captain)
+    assert s == 4
+    assert unlocks_lightning(s)
+    s = stage_after_ring(s)
+    assert s == 5
+    assert stage_after_ring(s) == 5
+}
+
+test "objective targets per stage" {
+    let (x1, z1) = objective_target(0)
+    assert x1 == -12.0 && z1 == -40.0
+    let (x2, z2) = objective_target(2)
+    assert x2 == -58.0 && z2 == 10.0
+    let (x5, z5) = objective_target(5)
+    assert x5 == 0.0 && z5 == 82.0
+}

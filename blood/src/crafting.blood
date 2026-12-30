@@ -1,0 +1,79 @@
+namespace emberfall
+
+@derive(Copy, Eq)
+pub enum Recipe {
+    Potion
+    Tonic
+    Meal
+    Cloak
+    FrostSpell
+    Repair
+}
+
+@derive(Copy, Eq)
+pub enum CraftOutcome {
+    Crafted
+    MissingMaterials
+    AlreadyKnown
+    AlreadyWorn
+    NeedsCampfire
+}
+
+/// Material check. Mirrors the R table in Room.craft (server/index.js):
+/// potion herb+crystal, tonic herb+berry, meal meat+herb, cloak 2×hide+herb,
+/// frost 2×crystal+essence, repair metal+wood.
+pub fn can_craft(inv: Inventory, recipe: Recipe) -> bool {
+    match recipe {
+        .Potion => inv.herb >= 1 && inv.crystal >= 1
+        .Tonic => inv.herb >= 1 && inv.berry >= 1
+        .Meal => inv.meat >= 1 && inv.herb >= 1
+        .Cloak => inv.hide >= 2 && inv.herb >= 1
+        .FrostSpell => inv.crystal >= 2 && inv.essence >= 1
+        .Repair => inv.metal >= 1 && inv.wood >= 1
+    }
+}
+
+/// Craft if able. Check order mirrors the JS: materials, then already-known /
+/// already-worn, then the campfire requirement for repair. On any failure the
+/// inventory is untouched (JS deducts then refunds for repair; net effect equal).
+pub fn Inventory.craft(mut inv: Inventory, recipe: Recipe, near_fire: bool, knows_frost: bool, has_cloak: bool) -> CraftOutcome {
+    if !can_craft(inv, recipe) {
+        .MissingMaterials
+    } else if recipe == .FrostSpell && knows_frost {
+        .AlreadyKnown
+    } else if recipe == .Cloak && has_cloak {
+        .AlreadyWorn
+    } else if recipe == .Repair && !near_fire {
+        .NeedsCampfire
+    } else {
+        let taken = false
+        match recipe {
+            .Potion => { taken = inv.take_item(.Herb, 1) }
+            .Tonic => { taken = inv.take_item(.Herb, 1) }
+            .Meal => { taken = inv.take_item(.Herb, 1) }
+            .Cloak => { taken = inv.take_item(.Herb, 1) }
+            .FrostSpell => {
+                taken = inv.take_item(.Essence, 1)
+                taken = inv.take_item(.Crystal, 1)
+            }
+            .Repair => { taken = inv.take_item(.Metal, 1) }
+        }
+        match recipe {
+            .Potion => { taken = inv.take_item(.Crystal, 1) }
+            .Tonic => { taken = inv.take_item(.Berry, 1) }
+            .Meal => { taken = inv.take_item(.Meat, 1) }
+            .Cloak => { taken = inv.take_item(.Hide, 2) }
+            .FrostSpell => { taken = inv.take_item(.Crystal, 1) }
+            .Repair => { taken = inv.take_item(.Wood, 1) }
+        }
+        match recipe {
+            .Potion => { inv.potion += 1 }
+            .Tonic => { inv.tonic += 1 }
+            .Meal => { inv.meal += 1 }
+            .Cloak => { taken = true }
+            .FrostSpell => { taken = true }
+            .Repair => { taken = true }
+        }
+        .Crafted
+    }
+}

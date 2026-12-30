@@ -1,0 +1,17 @@
+namespace emberfall
+
+test "place predicates mirror shared/world.js" {
+    assert in_town(66.0, -52.0)
+    assert !in_town(0.0, 82.0)
+    assert in_snow(-90.0)
+    assert !in_snow(-80.0)
+    assert near_campfire(0.0, 82.0)
+    assert near_campfire(-12.0, -38.0)
+    assert !near_campfire(60.0, 60.0)
+}
+
+test "clamp_world bounds movement" {
+    assert clamp_world(200.0) == 118.0
+    assert clamp_world(-200.0) == -118.0
+    assert clamp_world(0.0) == 0.0
+}

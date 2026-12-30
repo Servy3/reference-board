@@ -1,0 +1,99 @@
+namespace emberfall
+
+/// Server-owned inventory counts (mirrors the JS `inv` object exactly).
+@derive(Copy, Eq)
+pub struct Inventory {
+    pub wood: u64
+    pub berry: u64
+    pub herb: u64
+    pub crystal: u64
+    pub metal: u64
+    pub meat: u64
+    pub hide: u64
+    pub essence: u64
+    pub potion: u64
+    pub tonic: u64
+    pub meal: u64
+    pub waterskin: u64
+}
+
+pub fn empty_inventory() -> Inventory {
+    Inventory { wood: 0, berry: 0, herb: 0, crystal: 0, metal: 0, meat: 0, hide: 0, essence: 0, potion: 0, tonic: 0, meal: 0, waterskin: 0 }
+}
+
+/// The starting satchel from Room.addPlayer in server/index.js.
+pub fn starting_inventory() -> Inventory {
+    Inventory { wood: 2, berry: 2, herb: 1, crystal: 0, metal: 0, meat: 0, hide: 0, essence: 0, potion: 1, tonic: 1, meal: 0, waterskin: 1 }
+}
+
+pub fn Inventory.count(inv: Inventory, item: Item) -> u64 {
+    match item {
+        .Wood => inv.wood
+        .Berry => inv.berry
+        .Herb => inv.herb
+        .Crystal => inv.crystal
+        .Metal => inv.metal
+        .Meat => inv.meat
+        .Hide => inv.hide
+        .Essence => inv.essence
+        .Potion => inv.potion
+        .Tonic => inv.tonic
+        .Meal => inv.meal
+        .Waterskin => inv.waterskin
+    }
+}
+
+/// Add `n` of an item; returns the new count.
+pub fn Inventory.add_item(mut inv: Inventory, item: Item, n: u64) -> u64 {
+    match item {
+        .Wood => { inv.wood += n }
+        .Berry => { inv.berry += n }
+        .Herb => { inv.herb += n }
+        .Crystal => { inv.crystal += n }
+        .Metal => { inv.metal += n }
+        .Meat => { inv.meat += n }
+        .Hide => { inv.hide += n }
+        .Essence => { inv.essence += n }
+        .Potion => { inv.potion += n }
+        .Tonic => { inv.tonic += n }
+        .Meal => { inv.meal += n }
+        .Waterskin => { inv.waterskin += n }
+    }
+    inv.count(item)
+}
+
+/// Take `n` of an item iff at least `n` are carried (never partial). Returns success.
+pub fn Inventory.take_item(mut inv: Inventory, item: Item, n: u64) -> bool {
+    if inv.count(item) < n {
+        false
+    } else {
+        match item {
+            .Wood => { inv.wood -= n }
+            .Berry => { inv.berry -= n }
+            .Herb => { inv.herb -= n }
+            .Crystal => { inv.crystal -= n }
+            .Metal => { inv.metal -= n }
+            .Meat => { inv.meat -= n }
+            .Hide => { inv.hide -= n }
+            .Essence => { inv.essence -= n }
+            .Potion => { inv.potion -= n }
+            .Tonic => { inv.tonic -= n }
+            .Meal => { inv.meal -= n }
+            .Waterskin => { inv.waterskin -= n }
+        }
+        true
+    }
+}
+
+/// Best food to eat first (the client's F key): meal, then berries, then raw meat.
+pub fn best_food(inv: Inventory) -> Option<Item> {
+    if inv.meal > 0 {
+        .Some(.Meal)
+    } else if inv.berry > 0 {
+        .Some(.Berry)
+    } else if inv.meat > 0 {
+        .Some(.Meat)
+    } else {
+        .None
+    }
+}

@@ -1,0 +1,25 @@
+namespace emberfall
+
+test "weaknesses mirror the JS monster defs" {
+    assert weak_element(.Thornback) == .Fire
+    assert weak_element(.Knight) == .Lightning
+    assert weak_element(.Wraith) == .Lightning
+}
+
+test "monster damage multipliers match JS" {
+    assert (monster_damage(32.0, .Thornback, .Fire, false, false) - 48.0).abs() < 0.000001
+    assert (monster_damage(32.0, .Thornback, .Physical, false, false) - 32.0).abs() < 0.000001
+    assert (monster_damage(24.0, .Knight, .Physical, false, true) - 8.4).abs() < 0.000001
+    assert (monster_damage(75.0, .Knight, .Lightning, true, true) - 140.625).abs() < 0.000001
+    assert (monster_damage(20.0, .Wraith, .Frost, true, false) - 25.0).abs() < 0.000001
+}
+
+test "spell table matches JS castSpell defs" {
+    assert spell_cost(.Fire) == 15
+    assert spell_cost(.Lightning) == 30
+    assert spell_cost(.Heal) == 25
+    assert spell_dmg(.Fire) == 32.0
+    assert spell_dmg(.Frost) == 20.0
+    assert spell_dmg(.Lightning) == 75.0
+    assert (spell_stats(.Frost).cd - 0.9).abs() < 0.000001
+}

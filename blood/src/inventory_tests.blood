@@ -1,0 +1,29 @@
+namespace emberfall
+
+test "starting satchel matches JS defaults" {
+    let inv = starting_inventory()
+    assert inv.wood == 2 && inv.berry == 2 && inv.herb == 1
+    assert inv.potion == 1 && inv.tonic == 1 && inv.waterskin == 1
+    assert inv.crystal == 0 && inv.meat == 0 && inv.meal == 0
+}
+
+test "add and take items without going negative" {
+    let inv = empty_inventory()
+    assert inv.add_item(.Herb, 3) == 3
+    assert inv.count(.Herb) == 3
+    assert inv.take_item(.Herb, 2)
+    assert inv.count(.Herb) == 1
+    assert !inv.take_item(.Herb, 5)
+    assert inv.count(.Herb) == 1
+}
+
+test "best food prefers meal, then berry, then meat" {
+    let inv = empty_inventory()
+    assert best_food(inv) is .None
+    inv.add_item(.Meat, 1)
+    assert best_food(inv) is .Some(.Meat)
+    inv.add_item(.Berry, 1)
+    assert best_food(inv) is .Some(.Berry)
+    inv.add_item(.Meal, 1)
+    assert best_food(inv) is .Some(.Meal)
+}

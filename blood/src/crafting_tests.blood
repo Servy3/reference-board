@@ -1,0 +1,46 @@
+namespace emberfall
+
+test "potion crafting consumes herb and crystal" {
+    let inv = empty_inventory()
+    inv.add_item(.Herb, 1)
+    inv.add_item(.Crystal, 1)
+    assert inv.craft(.Potion, false, false, false) == .Crafted
+    assert inv.count(.Potion) == 1
+    assert inv.count(.Herb) == 0 && inv.count(.Crystal) == 0
+}
+
+test "missing materials craft nothing" {
+    let inv = empty_inventory()
+    assert inv.craft(.Potion, false, false, false) == .MissingMaterials
+    assert inv.count(.Potion) == 0
+}
+
+test "cloak needs two hides and cannot be worn twice" {
+    let inv = empty_inventory()
+    inv.add_item(.Hide, 2)
+    inv.add_item(.Herb, 1)
+    assert inv.craft(.Cloak, false, false, false) == .Crafted
+    inv.add_item(.Hide, 2)
+    inv.add_item(.Herb, 1)
+    assert inv.craft(.Cloak, false, false, true) == .AlreadyWorn
+    assert inv.count(.Hide) == 2
+}
+
+test "frost cannot be relearned" {
+    let inv = empty_inventory()
+    inv.add_item(.Crystal, 2)
+    inv.add_item(.Essence, 1)
+    assert inv.craft(.FrostSpell, false, true, false) == .AlreadyKnown
+    assert inv.craft(.FrostSpell, false, false, false) == .Crafted
+    assert inv.count(.Crystal) == 0 && inv.count(.Essence) == 0
+}
+
+test "blade repair needs a campfire" {
+    let inv = empty_inventory()
+    inv.add_item(.Metal, 1)
+    inv.add_item(.Wood, 1)
+    assert inv.craft(.Repair, false, false, false) == .NeedsCampfire
+    assert inv.count(.Metal) == 1 && inv.count(.Wood) == 1
+    assert inv.craft(.Repair, true, false, false) == .Crafted
+    assert inv.count(.Metal) == 0 && inv.count(.Wood) == 0
+}
