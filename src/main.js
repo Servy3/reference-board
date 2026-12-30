@@ -423,10 +423,12 @@ const segDist = (x, z, a, b) => {
   const t = clamp((wx * vx + wz * vz) / (vx * vx + vz * vz || 1), 0, 1);
   return Math.hypot(x - (a[0] + vx * t), z - (a[1] + vz * t));
 };
-const ROADS = [[[0, 82], [18, 40]], [[18, 40], [-12, -38]], [[-12, -38], [30, -45]], [[30, -45], [58, -50]], [[-12, -38], [-68, -78]], [[0, 82], [48, 56]],
-  [[66, -52], [120, -120]], [[120, -120], [185, -185]], [[48, 56], [120, 110]], [[120, 110], [185, 165]],
-  [[-58, 8], [-120, 90]], [[-120, 90], [-185, 175]], [[30, -45], [0, -120]], [[0, -120], [0, -215]],
-  [[-68, -78], [-130, -60]], [[-130, -60], [-195, -40]], [[-68, -78], [-120, -130]], [[-120, -130], [-170, -185]]];
+const ROADS = [[[0, 82], [48, 56]], [[48, 56], [85, -8]], [[85, -8], [130, -100]], [[130, -100], [185, -185]],
+  [[48, 56], [120, 110]], [[120, 110], [185, 165]],
+  [[0, 82], [-24, 12]], [[-24, 12], [-45, -60]], [[-45, -60], [-80, -20]], [[-80, -20], [-122, 12]],
+  [[-45, -60], [-68, -78]], [[-68, -78], [-130, -60]], [[-130, -60], [-195, -40]],
+  [[-45, -60], [-20, -140]], [[-20, -140], [0, -218]], [[-68, -78], [-120, -130]], [[-120, -130], [-170, -185]],
+  [[-95, 25], [-140, 80]], [[-140, 80], [-185, 175]]];
 function distToRoad(x, z) { let m = 1e9; for (const r of ROADS) m = Math.min(m, segDist(x, z, r[0], r[1])); return m; }
 
 // ───────────────────────── terrain ─────────────────────────
@@ -441,7 +443,7 @@ function distToRoad(x, z) { let m = 1e9; for (const r of ROADS) m = Math.min(m, 
   const rock = new THREE.Color(0x81838d), snowC = new THREE.Color(0xf4f7fc), mud = new THREE.Color(0x8f7557), sand = new THREE.Color(0xd3c093), pathC = new THREE.Color(0xa1865f);
   const leafLitter = new THREE.Color(0x6b5a38), forestFloor = new THREE.Color(0x2e6b3a), cobbleC = new THREE.Color(0x9a8d78);
   const inRect = (x, z, x0, x1, z0, z1) => x > x0 && x < x1 && z > z0 && z < z1;
-  const PADS_C = [[0, 82, 17], [-12, -38, 30], [66, -52, 32], [185, -185, 34], [-185, 175, 36], [-195, -40, 34], [185, 165, 32], [-170, -185, 32], [0, -215, 36]];
+  const PADS_C = [[0, 82, 17], [-45, -60, 26], [85, -35, 40], [-68, -78, 20], [-95, 25, 34], [-122, 12, 15], [185, -185, 34], [-185, 175, 36], [-195, -40, 34], [185, 165, 32], [-170, -185, 32], [0, -218, 36]];
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i);
     const h = heightAt(x, z);
@@ -451,13 +453,14 @@ function distToRoad(x, z) { let m = 1e9; for (const r of ROADS) m = Math.min(m, 
     const n2 = Math.sin(x * 1.7 + z * 0.6) * Math.cos(z * 1.4 - x * 0.4);
     cA.copy(grass1).lerp(grass2, clamp(0.5 + n * 0.55 + n2 * 0.12, 0, 1));
     if (z > 45) cA.lerp(dry, clamp((z - 45) / 40, 0, 0.65));
-    if (x < -32 && z > -32 && z < 34) {
-      cA.lerp(forestFloor, 0.5);
+    const dFor = Math.hypot(x + 95, z - 25);
+    if (dFor < 52) {
+      cA.lerp(forestFloor, 0.52 * (1 - dFor / 52));
       if (n2 > 0.35) cA.lerp(leafLitter, clamp((n2 - 0.35) * 0.9, 0, 0.55)); // leaf-litter patches
     }
     for (const p of PADS_C) { const d = Math.hypot(x - p[0], z - p[1]); if (d < p[2]) cA.lerp(mud, 0.5 * (1 - d / p[2])); }
-    if (inRect(x, z, 43, 89, -75, -29)) cA.lerp(cobbleC, 0.45); // Velhaven streets
-    if (inRect(x, z, -34, 10, -62, -14)) cA.lerp(mud, 0.3);      // Ashwick packed earth
+    if (inRect(x, z, 49, 121, -62, -8)) cA.lerp(cobbleC, 0.45); // Velhaven streets
+    if (inRect(x, z, -68, -22, -82, -38)) cA.lerp(mud, 0.3);      // Ashwick packed earth
     const dp = Math.hypot(x - 48, z - 54);
     if (dp < 20) cA.lerp(sand, clamp(1 - dp / 20, 0, 1) * 0.8);
     // ── P6 regional ground identity ──
@@ -472,7 +475,7 @@ function distToRoad(x, z) { let m = 1e9; for (const r of ROADS) m = Math.min(m, 
     if (dHollow < 62) { cA.lerp(new THREE.Color(0x6a6a72), 0.42 * (1 - dHollow / 62)); if (n2 > 0.55) cA.lerp(new THREE.Color(0x3c3c50), 0.4); }
     const dHigh = Math.hypot(x - 185, z - 165);
     if (dHigh < 62) { cA.lerp(new THREE.Color(0x7a6a52), 0.4 * (1 - dHigh / 62)); }
-    const dAnc = Math.hypot(x, z + 215);
+    const dAnc = Math.hypot(x, z + 218);
     if (dAnc < 64) { cA.lerp(new THREE.Color(0x8d8474), 0.5 * (1 - dAnc / 64)); if (n2 > 0.5) cA.lerp(new THREE.Color(0x5d5648), 0.35); }
     const dr = distToRoad(x, z);
     if (dr < 3.4) cA.lerp(pathC, 0.8 * (1 - dr / 3.4));
@@ -520,6 +523,13 @@ const waterMat = new THREE.ShaderMaterial({
   const foam = new THREE.Mesh(new THREE.RingGeometry(13.4, 14.7, 48), new THREE.MeshBasicMaterial({ color: 0xeaf7ff, transparent: true, opacity: 0.16, depthWrite: false }));
   foam.rotation.x = -Math.PI / 2; foam.position.set(48, -0.12, 54);
   scene.add(foam);
+  // Highlands lake (river-source tarn)
+  {
+    const lakeY = waterLevelAt(168, 140);
+    const lake = new THREE.Mesh(new THREE.CircleGeometry(10, 40), waterMat);
+    lake.rotation.x = -Math.PI / 2; lake.position.set(168, lakeY, 140); lake.receiveShadow = true;
+    scene.add(lake);
+  }
   // Sunken Vale swamp pools (murky, shared shader)
   for (const [px, pz, pr] of [[-205, 160, 12], [-162, 196, 11], [-188, 148, 9.5]]) {
     const pool = new THREE.Mesh(new THREE.CircleGeometry(pr, 40), waterMat);
@@ -648,8 +658,8 @@ let waterfallMat = null, waterfallFoam = null;
 // ───────────────────────── vegetation & rocks (instanced, sculpted) ─────────────────────────
 const dummy = new THREE.Object3D();
 function scatter(count, placer) { const out = []; let guard = 0; while (out.length < count && guard++ < count * 40) { const p = placer(); if (p) out.push(p); } return out; }
-const clearOfTown = (x, z) => !(x > 40 && x < 92 && z > -78 && z < -26);
-const OUTER_CENTERS = [[185, -185], [-185, 175], [-195, -40], [185, 165], [-170, -185], [0, -215]];
+const clearOfTown = (x, z) => !(x > 44 && x < 126 && z > -67 && z < -3); // Velhaven capital walls
+const OUTER_CENTERS = [[185, -185], [-185, 175], [-195, -40], [185, 165], [-170, -185], [0, -218]];
 function treeSpots() {
   return scatter(330, () => {
     let x, z;
@@ -658,12 +668,12 @@ function treeSpots() {
       const a = rand() * 6.28, rr = 14 + rand() * 48;
       x = c[0] + Math.cos(a) * rr; z = c[1] + Math.sin(a) * rr;
     } else { x = rand() * 232 - 116; z = rand() * 232 - 116; }
-    const pads = [[0, 82, 15], [-12, -38, 26], [66, -52, 30], [48, 54, 17], [-68, -78, 15], [185, -185, 20], [-185, 175, 20], [-195, -40, 18], [185, 165, 18], [-170, -185, 18], [0, -215, 20], [222, -158, 24], [-195, -42, 22], [0, -197, 24]];
+    const pads = [[0, 82, 15], [-45, -60, 24], [85, -35, 34], [48, 54, 17], [-68, -78, 15], [-122, 12, 15], [185, -185, 20], [-185, 175, 20], [-195, -40, 18], [185, 165, 18], [-170, -185, 18], [0, -218, 20], [222, -158, 24], [-195, -42, 22], [0, -197, 24], [-122, -8, 18]];
     for (const p of pads) if (Math.hypot(x - p[0], z - p[1]) < p[2]) return null;
     for (const b of BUILDINGS) if (Math.abs(x - b.x) < b.w / 2 + 3 && Math.abs(z - b.z) < b.d / 2 + 3) return null;
     if (distToRoad(x, z) < 4) return null;
     let prob = 0.24;
-    if (x < -30 && z > -32 && z < 34) prob = 0.9;
+    if (Math.hypot(x + 95, z - 25) < 48) prob = 0.9; // Thornwood old-growth
     if (z < -55) prob = 0.5;
     const dOut = Math.min(...OUTER_CENTERS.map(c => Math.hypot(x - c[0], z - c[1])));
     if (dOut < 58) prob = 0.72;
@@ -1052,7 +1062,7 @@ const ASSET_READY = (() => {
 }
 // dead trees (village / ruins / snow edge) — sculpted bare skeletons
 for (let i = 0; i < 14; i++) {
-  const zones = [[-12, -38], [-68, -78], [0, -95]];
+  const zones = [[-45, -60], [-68, -78], [0, -130]];
   const zn = zones[i % 3];
   const x = zn[0] + (rand() - .5) * 46, z = zn[1] + (rand() - .5) * 40;
   const dead = new THREE.Mesh(treeSkeletonGeo(6.3 + i * 1.7), texMat(barkTex, 0x8a8078, 1, { bump: 0.7 }));
@@ -1067,7 +1077,7 @@ for (let i = 0; i < 14; i++) {
 const shafts = [];
 {
   const sm = new THREE.MeshBasicMaterial({ color: 0xfff2c0, transparent: true, opacity: 0.05, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
-  for (const [x, z] of [[-58, 10], [-52, 22], [-68, -78], [-16, -30], [30, 44]]) {
+  for (const [x, z] of [[-95, 20], [-88, 34], [-68, -78], [-45, -60], [30, 44]]) {
     const s = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 4.5, 16, 10, 1, true), sm.clone());
     s.position.set(x, heightAt(x, z) + 8, z); s.rotation.z = 0.32;
     scene.add(s); shafts.push(s);
@@ -1298,9 +1308,9 @@ for (const b of BUILDINGS) {
     scene.add(g);
   }
 }
-// Bell tower (mission landmark) at (-12,-40)
+// Bell tower (mission landmark) at Ashwick (-55,-74)
 const bellCrystal = (() => {
-  const g = new THREE.Group(); const y = heightAt(-12, -40); g.position.set(-12, y, -40);
+  const g = new THREE.Group(); const y = heightAt(-55, -74); g.position.set(-55, y, -74);
   const stone = stdStone(3, 5, 0xaaa292), stoneTrim = stdStone(2, 1, 0xbfb9aa), dark = mat(0x1e1c26, 1);
   const goldM = mat(0xd8a83c, 0.3, 0.9, 0x442a00, 0.4); goldM.side = THREE.DoubleSide;
   // plinth + steps
@@ -1468,17 +1478,17 @@ const bellCrystal = (() => {
   }
   // inhabited-settlement props (P9.4)
   const PROPS = [
-    ['MarketStand_1', 61, -27.5, 2.7, 2.4], ['MarketStand_2', 71, -27.5, Math.PI + 0.3, 2.4],
-    ['Blacksmith', 76, -55, 0.5, 3.6], ['Stable', 52, -56, Math.PI, 3.0],
-    ['Well', 66, -49, 0, 1.4], ['Well', 6.8, 80, 1.2, 1.4], ['Well', 185, -184, 0.6, 1.4], ['Well', -18, -45, 2.2, 1.4],
-    ['Cart', 58.5, -33, 1.1, 1.6], ['Cart', -20, -42, 2.4, 1.6], ['Cart', 9.5, 80, -0.8, 1.6],
-    ['Gazebo', 57, -46, 0.7, 3.8], ['Mill', 33, 43, 0.95, 5.6],
-    ['Bench_1', 63, -47, 1.4, 0.85], ['Bench_1', -4.2, 80.6, 2.9, 0.85], ['Bench_1', 4.0, 85.2, -2.4, 0.85], ['Bench_1', -9, -46, 0.9, 0.85],
+    ['MarketStand_1', 79, -11.5, 2.7, 2.4], ['MarketStand_2', 91, -11.5, Math.PI + 0.3, 2.4],
+    ['Blacksmith', 56, -52, 0.5, 3.6], ['Stable', 108, -14, Math.PI, 3.0],
+    ['Well', 78, -33, 0, 1.4], ['Well', 6.8, 80, 1.2, 1.4], ['Well', 185, -184, 0.6, 1.4], ['Well', -45, -52, 2.2, 1.4],
+    ['Cart', 72, -22, 1.1, 1.6], ['Cart', -52, -56, 2.4, 1.6], ['Cart', 9.5, 80, -0.8, 1.6],
+    ['Gazebo', 95, -32, 0.7, 3.8], ['Mill', 33, 43, 0.95, 5.6],
+    ['Bench_1', 80, -30, 1.4, 0.85], ['Bench_1', -4.2, 80.6, 2.9, 0.85], ['Bench_1', 4.0, 85.2, -2.4, 0.85], ['Bench_1', -40, -55, 0.9, 0.85],
   ];
   for (const [n, x, z, r, h] of PROPS) await placeByHeight(`/models/village/${n}.glb`, x, z, r, h);
-  // stable paddock + camp fence lines
-  for (let i = 0; i < 5; i++) await placeByHeight('/models/village/Fence.glb', 47.5 + i * 2.35, -50.5, 0, 1.05);
-  for (let i = 0; i < 3; i++) await placeByHeight('/models/village/Fence.glb', 58.5, -50.5 - i * 2.35, Math.PI / 2, 1.05);
+  // stable paddock (capital SE) + camp fence lines
+  for (let i = 0; i < 5; i++) await placeByHeight('/models/village/Fence.glb', 100 + i * 2.35, -11, 0, 1.05);
+  for (let i = 0; i < 3; i++) await placeByHeight('/models/village/Fence.glb', 110.5, -11 - i * 2.35, Math.PI / 2, 1.05);
   for (let i = 0; i < 3; i++) await placeByHeight('/models/village/Fence.glb', -6.5 + i * 2.35, 71.5, 0.15, 1.05);
   // forest undergrowth — instanced scatter (P9.4)
   function dressFreeSpot(x, z) {
@@ -1521,19 +1531,19 @@ const bellCrystal = (() => {
 })();
 
 const brazierFlames = [];
-// Town walls with south gate (gap at x 60..72, z -28) + crenellations + towers
+// Velhaven capital walls with south gate (gap at x 81..89, z -8) + crenellations + towers
 {
   const wallM = stdStone(4, 2, 0xa8a294), trimM = stdStone(4, 1, 0x8f897c);
   const seg = (x, z, w, d) => { box(w, 4.4, d, wallM, x, heightAt(x, z) + 2.2, z, scene); box(w + 0.15, 0.5, d + 0.35, trimM, x, heightAt(x, z) + 4.55, z, scene); };
-  seg(51, -28, 18, 1.4); seg(81, -28, 18, 1.4);
-  seg(66, -76, 49, 1.4);
-  seg(42, -52, 1.4, 49); seg(90, -52, 1.4, 49);
+  seg(65, -8, 32, 1.6); seg(105, -8, 32, 1.6); // south face, gate gap x[81,89]
+  seg(85, -62, 72, 1.6); // north face
+  seg(49, -35, 1.6, 54); seg(121, -35, 1.6, 54); // west + east faces
   // merlons (instanced)
   const merlonPts = [];
-  for (let x = 43; x <= 59; x += 1.9) merlonPts.push([x, -28, 0]);
-  for (let x = 73; x <= 89; x += 1.9) merlonPts.push([x, -28, 0]);
-  for (let x = 44; x <= 88; x += 1.9) merlonPts.push([x, -76, 0]);
-  for (let z = -74; z <= -30; z += 1.9) { merlonPts.push([42, z, 1]); merlonPts.push([90, z, 1]); }
+  for (let x = 50; x <= 80; x += 1.9) merlonPts.push([x, -8, 0]);
+  for (let x = 90; x <= 120; x += 1.9) merlonPts.push([x, -8, 0]);
+  for (let x = 50; x <= 120; x += 1.9) merlonPts.push([x, -62, 0]);
+  for (let z = -61; z <= -9; z += 1.9) { merlonPts.push([49, z, 1]); merlonPts.push([121, z, 1]); }
   const merIM = new THREE.InstancedMesh(new THREE.BoxGeometry(0.95, 0.55, 0.42), trimM, merlonPts.length);
   merlonPts.forEach(([x, z, rot], i) => {
     dummy.position.set(x, heightAt(x, z) + 5.05, z);
@@ -1557,27 +1567,27 @@ const brazierFlames = [];
     scene.add(g);
     return g;
   };
-  for (const [x, z] of [[42, -76], [90, -76], [42, -28], [90, -28]]) towerAt(x, z, false);
-  towerAt(60, -28, true); towerAt(72, -28, true);
+  for (const [x, z] of [[49, -62], [121, -62], [49, -8], [121, -8]]) towerAt(x, z, false);
+  towerAt(81, -8, true); towerAt(89, -8, true); // gate towers flank the south gate
   // gate: stone lintel, raised portcullis, winch, royal banner, braziers
-  const gy = heightAt(66, -28);
-  box(11.5, 1.1, 1.3, trimM, 66, gy + 5.5, -28, scene);
-  box(0.09, 2.6, 0.09, mat(0xd8a83c, 0.35, 0.85), 60.4, gy + 6.4, -28, scene);
+  const gy = heightAt(85, -8);
+  box(11.5, 1.1, 1.3, trimM, 85, gy + 5.5, -8, scene);
+  box(0.09, 2.6, 0.09, mat(0xd8a83c, 0.35, 0.85), 79.4, gy + 6.4, -8, scene);
   const portM = mat(0x2e2c38, 0.45, 0.75);
   for (let i = 0; i < 15; i++) {
-    const px = 61.4 + i * 0.65;
-    cyl(0.05, 0.05, 2.7, portM, px, gy + 3.6, -28, scene, 6);
-    cone(0.09, 0.4, portM, px, gy + 2.1, -28, scene, 6).rotation.x = Math.PI;
+    const px = 81.6 + i * 0.49;
+    cyl(0.05, 0.05, 2.7, portM, px, gy + 3.6, -8, scene, 6);
+    cone(0.09, 0.4, portM, px, gy + 2.1, -8, scene, 6).rotation.x = Math.PI;
   }
-  box(9.6, 0.16, 0.12, portM, 66, gy + 3.1, -28, scene);
-  box(9.6, 0.16, 0.12, portM, 66, gy + 4.2, -28, scene);
+  box(8.6, 0.16, 0.12, portM, 85, gy + 3.1, -8, scene);
+  box(8.6, 0.16, 0.12, portM, 85, gy + 4.2, -8, scene);
   const winch = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.09, 8, 18), stdWood(0x74563a));
-  winch.position.set(66, gy + 6.3, -27.2); winch.castShadow = true; scene.add(winch);
+  winch.position.set(85, gy + 6.3, -7.2); winch.castShadow = true; scene.add(winch);
   const gb = clothBanner(1.8, 3.3, texMat(emblemTex, 0xffffff, 0.95, { side: THREE.DoubleSide, noBump: true }), 'hang', 0.06);
-  gb.position.set(66, gy + 5.0, -27.25); gb.name = 'gateBanner'; scene.add(gb);
+  gb.position.set(85, gy + 5.0, -7.25); gb.name = 'gateBanner'; scene.add(gb);
   // braziers flanking the gate (inside)
-  for (const bx of [62, 70]) {
-    const bg = new THREE.Group(); bg.position.set(bx, heightAt(bx, -31.5), -31.5); scene.add(bg);
+  for (const bx of [82, 88]) {
+    const bg = new THREE.Group(); bg.position.set(bx, heightAt(bx, -11.5), -11.5); scene.add(bg);
     cyl(0.09, 0.14, 1.15, portM, 0, 0.57, 0, bg, 8);
     latheMesh([[0.1, 0], [0.42, 0.12], [0.5, 0.3], [0.46, 0.36]], portM, bg, 12).position.y = 1.12;
     const fl = cone(0.3, 0.85, new THREE.MeshBasicMaterial({ color: 0xff8a3c, transparent: true, opacity: 0.85 }), 0, 1.75, 0, bg, 8); fl.castShadow = false;
@@ -1587,7 +1597,7 @@ const brazierFlames = [];
     brazierFlames.push(fl, fl2);
   }
   // market stalls near gate inside
-  for (const [x, z, c] of [[57, -37, 0xb45a34], [75, -37, 0x51607e], [66, -45, 0x7a8a4a]]) {
+  for (const [x, z, c] of [[76, -13, 0xb45a34], [94, -13, 0x51607e], [72, -19, 0x7a8a4a]]) {
     const g = new THREE.Group(); g.position.set(x, heightAt(x, z), z); g.rotation.y = rand() * 6.28;
     box(3.4, 0.85, 1.7, stdWood(0x9a7a52), 0, 0.62, 0, g);
     box(3.5, 0.1, 1.8, stdWood(0x74563a), 0, 1.08, 0, g);
@@ -1602,7 +1612,7 @@ const brazierFlames = [];
   }
   // town fountain (visual storytelling, clear of patrol loop)
   {
-    const g = new THREE.Group(); g.position.set(81, heightAt(81, -62), -62);
+    const g = new THREE.Group(); g.position.set(70, heightAt(70, -40), -40); // capital green
     const rim = new THREE.Mesh(new THREE.TorusGeometry(1.7, 0.32, 8, 20), stdStone(2, 1, 0xa8a294));
     rim.rotation.x = Math.PI / 2; rim.position.y = 0.55; rim.castShadow = true; g.add(rim);
     cyl(1.75, 1.9, 0.55, stdStone(2, 1, 0x9a958a), 0, 0.28, 0, g, 16);
@@ -1629,14 +1639,14 @@ function fenceRun(x1, z1, x2, z2) {
     rail.rotation.y = ang;
   }
 }
-fenceRun(-36, -30, -24, -20); fenceRun(-24, -20, -18, -28); fenceRun(2, -58, 14, -52);
-fenceRun(-38, -55, -28, -62); fenceRun(16, -32, 22, -24); fenceRun(-6, -16, 4, -12);
-for (const [x, z] of [[-26, -44], [6, -48], [-20, -58], [14, -40], [-32, -34]]) {
+fenceRun(-62, -58, -52, -48); fenceRun(-52, -48, -44, -56); fenceRun(-38, -64, -30, -58);
+fenceRun(-62, -70, -56, -64); fenceRun(-34, -50, -26, -56); fenceRun(-58, -48, -48, -44);
+for (const [x, z] of [[-52, -60], [-40, -66], [-50, -46], [-36, -52], [-60, -72]]) {
   makeBarrel(scene, x, heightAt(x, z), z, 0.95 + rand() * 0.15);
   if (rand() < 0.6) makeCrate(scene, x + 0.9, heightAt(x + 0.9, z + 0.4), z + 0.4, 0.8, rand() * 3);
 }
 { // village well
-  const g = new THREE.Group(); g.position.set(-19, heightAt(-19, -33), -33); scene.add(g);
+  const g = new THREE.Group(); g.position.set(-36, heightAt(-36, -58), -58); scene.add(g); // Ashwick well
   cyl(0.95, 1.1, 0.85, stdStone(3, 1, 0xa39a8a), 0, 0.42, 0, g, 12);
   const hole = new THREE.Mesh(new THREE.CircleGeometry(0.78, 16), mat(0x141018, 1));
   hole.rotation.x = -Math.PI / 2; hole.position.y = 0.82; g.add(hole);
@@ -1778,7 +1788,7 @@ let campfireFlames = [];
 }
 // second smaller campfire in Ashwick
 {
-  const small = makeCampfire(-6, -34, false, false);
+  const small = makeCampfire(-45, -60, false, false);
   campfireFlames.push(...small.flames);
   campfireFlames.push(...brazierFlames);
 }
@@ -4138,11 +4148,11 @@ document.addEventListener('click', e => {
 });
 
 const MISSION_STAGES = [
-  { text: 'Investigate Ashwick — reach the Hollow Bell tower (north-west).', target: [-12, -40] },
+  { text: 'Investigate Ashwick — reach the Hollow Bell tower (north-west).', target: [-45, -60] },
   { text: 'Recover the 3 Bell Crystals in the Ruins (far north-west, snowy).', target: [-68, -78] },
-  { text: 'Slay the Thornback corrupting Thornwood Forest (west). Fire burns its thorns!', target: [-58, 10] },
-  { text: 'Defeat the Corrupted Knight Captain in Ashwick. Lightning shatters his guard — you don\'t have it… yet. Frost slows him.', target: [-14, -36] },
-  { text: 'Ring the Bell Shard at the tower base (E).', target: [-12, -40] },
+  { text: 'Slay the Thornback corrupting Thornwood Forest (west). Fire burns its thorns!', target: [-95, 18] },
+  { text: 'Defeat the Corrupted Knight Captain in Ashwick. Lightning shatters his guard — you don\'t have it… yet. Frost slows him.', target: [-45, -58] },
+  { text: 'Ring the Bell Shard at the tower base (E).', target: [-55, -70] },
   { text: 'The Bell rings again. ⚡ Lightning is yours (T). Explore, hunt, and stay ahead of the Crown…', target: [0, 82] },
 ];
 function compasArrow(dx, dz) {
@@ -4161,11 +4171,12 @@ function drawMinimap(state) {
   mmCtx.fillStyle = '#274434'; mmCtx.fillRect(0, 0, W, W);
   // zones
   const zone = (x, z, r, col) => { mmCtx.fillStyle = col; mmCtx.beginPath(); mmCtx.arc(X(x), Y(z), r * S, 0, 7); mmCtx.fill(); };
-  zone(-58, 10, 38, 'rgba(18,64,34,0.85)');
-  zone(66, -52, 36, 'rgba(122,96,64,0.85)');
-  zone(-12, -38, 30, 'rgba(105,98,88,0.8)');
+  zone(-95, 25, 46, 'rgba(18,64,34,0.85)');
+  zone(-122, 12, 20, 'rgba(30,90,50,0.9)');
+  zone(85, -35, 40, 'rgba(122,96,64,0.85)');
+  zone(-45, -60, 30, 'rgba(105,98,88,0.8)');
   zone(-68, -78, 28, 'rgba(80,110,150,0.75)');
-  zone(0, -100, 60, 'rgba(220,232,245,0.35)');
+  zone(0, -130, 80, 'rgba(220,232,245,0.28)');
   zone(48, 54, 17, 'rgba(70,130,190,0.8)');
   zone(0, 82, 18, 'rgba(190,140,70,0.7)');
   zone(185, -185, 52, 'rgba(225,238,250,0.85)');
@@ -4173,7 +4184,7 @@ function drawMinimap(state) {
   zone(-195, -40, 54, 'rgba(28,44,30,0.92)');
   zone(185, 165, 50, 'rgba(150,124,84,0.85)');
   zone(-170, -185, 52, 'rgba(74,74,96,0.9)');
-  zone(0, -215, 54, 'rgba(160,146,118,0.9)');
+  zone(0, -218, 54, 'rgba(160,146,118,0.9)');
   // roads
   mmCtx.strokeStyle = 'rgba(210,185,140,0.7)'; mmCtx.lineWidth = 1.6; mmCtx.beginPath();
   for (const r of ROADS) { mmCtx.moveTo(X(r[0][0]), Y(r[0][1])); mmCtx.lineTo(X(r[1][0]), Y(r[1][1])); }
@@ -4991,14 +5002,14 @@ const SHOWCASE = (() => {
       setCam(1.5, gy + 1.75, 85.6, 0.15, gy + 1.35, 82.2);
       break; }
     case 2: { // Thornback portrait in Thornwood
-      thornAt(-58, 10, 0.5, 'idle');
-      const gy = heightAt(-58, 10);
-      setCam(-54.4, gy + 2.1, 14.8, -58, gy + 1.9, 10.6);
+      thornAt(-95, 18, 0.5, 'idle');
+      const gy = heightAt(-95, 18);
+      setCam(-91.4, gy + 2.1, 22.8, -95, gy + 1.9, 18.6);
       break; }
     case 3: { // Corrupted Knight in Ashwick street
-      knightAt(-13, -35, 0.4, 'idle');
-      const gy = heightAt(-13, -35);
-      setCam(-10.2, gy + 2.0, -31.2, -13, gy + 2.0, -35);
+      knightAt(-45, -58, 0.4, 'idle');
+      const gy = heightAt(-45, -58);
+      setCam(-42.2, gy + 2.0, -54.2, -45, gy + 2.0, -58);
       break; }
     case 4: { // Hollow Wraith casting at the ruins
       wraithAt(-68, -79, 0.4, 'cast', 0.55);
@@ -5011,23 +5022,23 @@ const SHOWCASE = (() => {
       setCam(15, gy + 6.5, 105, -2, gy + 1.8, 79);
       break; }
     case 6: { // Thornwood forest depth
-      thornAt(-57, 8, 2.6, 'idle');
-      guardAt(-44, 20, -2.4, 'idle');
-      const gy = heightAt(-58, 8);
-      setCam(-37, gy + 3.4, 28, -57, gy + 2.2, 8);
+      thornAt(-96, 20, 2.6, 'idle');
+      guardAt(-86, 34, -2.4, 'idle');
+      const gy = heightAt(-95, 22);
+      setCam(-76, gy + 3.4, 42, -96, gy + 2.2, 21);
       break; }
     case 7: { // Ashwick village + bell tower
-      knightAt(-11, -33, 2.9, 'idle');
-      heroAt(-16, -30, 0.8, 'cast');
-      const gy = heightAt(-12, -38);
-      setCam(7, gy + 3.6, -17, -14, gy + 3.2, -42);
+      knightAt(-44, -57, 2.9, 'idle');
+      heroAt(-49, -60, 0.8, 'cast');
+      const gy = heightAt(-45, -60);
+      setCam(-27, gy + 3.6, -39, -47, gy + 3.2, -64);
       break; }
     case 8: { // Velhaven gate & street
-      guardAt(63, -40, 3.4, 'idle');
-      guardAt(70, -58, 0.4, 'walk');
-      heroAt(64, -41, 0.2, 'idle');
-      const gy = heightAt(66, -52);
-      setCam(66, gy + 3.4, -22, 66, gy + 3.4, -60);
+      guardAt(82, -16, 3.4, 'idle');
+      guardAt(88, -30, 0.4, 'walk');
+      heroAt(83, -17, 0.2, 'idle');
+      const gy = heightAt(85, -18);
+      setCam(85, gy + 3.4, -4, 85, gy + 3.2, -38);
       break; }
     case 9: { // magical combat tableau
       const kx = -28, kz = 16;
@@ -5084,7 +5095,7 @@ const SHOWCASE = (() => {
     case 17: { // Ancient Kingdom ruins — wraith guardian over the broken hall
       wraithAt(6, -211, -0.4, 'cast', 0.5);
       heroAt(-3, -207, 0.2, 'cast');
-      const gy = heightAt(0, -215);
+      const gy = heightAt(0, -218);
       setCam(11, gy + 3.0, -195, -1, gy + 2.6, -216);
       break; }
     case 18: { // Forgotten Highlands — beast country
@@ -5095,10 +5106,10 @@ const SHOWCASE = (() => {
       break; }
     case 19: { // Velhaven street at night — torches + lamp-lit windows
       worldTime = 0.8;
-      guardAt(63, -44, 3.4, 'idle');
-      heroAt(65, -41, 0.2, 'cast');
-      const gy = heightAt(66, -52);
-      setCam(66, gy + 2.7, -29, 64.5, gy + 1.9, -48);
+      guardAt(82, -22, 3.4, 'idle');
+      heroAt(84, -20, 0.2, 'cast');
+      const gy = heightAt(85, -24);
+      setCam(85, gy + 2.7, -10, 83.5, gy + 1.9, -26);
       break; }
     case 20: { // face close-up — eyes/lids/glint, fringe, cloth detail
       heroAt(0, 82, 0.9, 'idle');

@@ -39,12 +39,12 @@ room.craft(p, 'potion');
 assert(p.inv.potion === potions + 1 && p.inv.herb === 1 && p.inv.crystal === 1, 'crafting potion consumes ingredients');
 
 // mission stage 0 -> 1 by reaching the Bell Tower
-p.x = -12; p.z = -40;
+p.x = -45; p.z = -60;
 room.step(0.05);
 assert(room.mission.stage === 1, 'mission advances at the Bell Tower');
 
 // wanted: standing in town near guards builds suspicion
-p.x = 66; p.z = -50; p.hp = 100; p.wanted = 0; p.suspicion = 0; p.crouch = false; p.disguise = false;
+p.x = 85; p.z = -35; p.hp = 100; p.wanted = 0; p.suspicion = 0; p.crouch = false; p.disguise = false;
 let sawSuspicion = false;
 for (let i = 0; i < 100; i++) { room.step(0.05); if (p.suspicion > 20 || p.wanted >= 1) sawSuspicion = true; }
 assert(sawSuspicion, `town guard suspicion rises (suspicion=${Math.round(p.suspicion)}, wanted=${p.wanted})`);

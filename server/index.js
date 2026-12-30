@@ -35,8 +35,7 @@ const MONSTER_DEFS = {
 };
 function makeMonster(def, i) {
   const d = MONSTER_DEFS[def.kind];
-  const quest = (def.kind === 'thornback' && def.x === -58) ? 'bossBeast'
-             : (def.kind === 'knight' && def.x === -14) ? 'captain' : null;
+  const quest = def.quest || null; // mission tags live on MONSTER_HOME entries in shared/world.js
   const elite = !!def.elite;
   const hp = Math.round(d.hp * (elite ? 1.9 : 1));
   return {
@@ -98,9 +97,9 @@ class Room {
     this.dungeonCleared = {};
     this.contractSeq = 0;
     this.notes = [
-      { id: uid++, x: -7, z: -33, title: 'Ashwick Notice', text: '“By order of the Crown: the Bell Wardens are fugitives. Any Hollowtouched seen helping the sick will be taken. — Captain Rourke”' },
+      { id: uid++, x: -45, z: -56, title: 'Ashwick Notice', text: '“By order of the Crown: the Bell Wardens are fugitives. Any Hollowtouched seen helping the sick will be taken. — Captain Rourke”' },
       { id: uid++, x: 3, z: 80, title: 'Warden Mira', text: '“The campfire ward holds while we burn Bell-ash. Eat, drink, keep warm — then go learn what broke the Bell. Start with Ashwick, north-west.”' },
-      { id: uid++, x: 62, z: -44, title: 'Market Gossip', text: '“They say the Knight Captain still patrols Ashwick. And the Thornwood beast… it’s got half a crown of antlers, poor thing.”' },
+      { id: uid++, x: 80, z: -20, title: 'Market Gossip', text: '“They say the Knight Captain still patrols Ashwick. And the Thornwood beast… it’s got half a crown of antlers, poor thing.”' },
     ];
   }
   emit(kind, data = {}) { this.events.push({ kind, ...data }); }
@@ -399,12 +398,12 @@ class Room {
   interact(p) {
     if (p.downed) return;
     // Bell shard — mission finale
-    const bellDist = Math.hypot(p.x + 12, p.z + 40);
+    const bellDist = Math.hypot(p.x + 55, p.z + 70);
     if (bellDist < 7 && this.mission.stage === 4) {
       this.mission.stage = 5; this.mission.done = true;
       for (const q of this.players.values()) if (!q.spells.includes('lightning')) q.spells.push('lightning');
       this.emit('missionComplete', { text: 'The Bell Shard rings again! Lightning magic is yours. The kingdom stirs…' });
-      this.emit('cast', { element: 'lightning', x: -12, y: heightAt(-12,-40) + 9, z: -40 });
+      this.emit('cast', { element: 'lightning', x: -55, y: heightAt(-55,-70) + 9, z: -70 });
       return;
     }
     // Lore / NPC notes
@@ -722,7 +721,7 @@ class Room {
         // wanted / suspicion
         this.stepWanted(p, dt);
         // mission stage 0: reach the Bell Tower
-        if (this.mission.stage === 0 && Math.hypot(p.x + 12, p.z + 40) < 13) {
+        if (this.mission.stage === 0 && Math.hypot(p.x + 45, p.z + 60) < 13) {
           this.mission.stage = 1;
           this.emit('mission', { text: 'Beneath the cracked Bell Shard, three crystals pulse in the Ruins (north-west). Recover them (E).' });
           this.emit('note', { playerId: p.id, title: 'The Hollow Bell', text: '“When the Bell cracked, the curse took the Crown first. Kings became knights. Knights became… that.” — Ashwick journal' });
