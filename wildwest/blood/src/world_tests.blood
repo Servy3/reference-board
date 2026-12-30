@@ -1,0 +1,36 @@
+namespace wildwest
+
+test "town plateau is flat at the origin" {
+    assert height_at(0.0, 0.0) == 0.0
+    assert height_at(30.0, 5.0) == 0.0
+    assert height_at(-40.0, -8.0) == 0.0
+}
+
+test "mesa ring rises far from town" {
+    assert height_at(175.0, 0.0) > 15.0
+    assert height_at(0.0, -175.0) > 15.0
+}
+
+test "desert hills rise outside the plateau" {
+    assert height_at(120.0, -95.0) > 12.0
+    assert height_at(120.0, -95.0) > height_at(60.0, -40.0)
+}
+
+test "building collision pushes actors out" {
+    // saloon centre (-18, 11), half extents (4, 3): point inside -> pushed to an edge
+    let c = collide_buildings(-18.0, 11.0, 0.45)
+    let dx = c.0 - (-18.0)
+    let dz = c.1 - 11.0
+    assert (dx < 0.0 && dx >= -4.45) || (dz < 0.0 && dz >= -3.45) || dx > 0.0 || dz > 0.0
+    assert dx > -4.46 && dx < 4.46 && dz > -3.46 && dz < 3.46
+    // a point on the street is untouched
+    let s = collide_buildings(0.0, 0.0, 0.45)
+    assert s.0 == 0.0 && s.1 == 0.0
+}
+
+test "layout covers every building slot" {
+    assert BUILDING_COUNT == 11
+    assert B_MODEL[0] == 0
+    assert sign_text(0) == "SALOON"
+    assert sign_text(9) == ""
+}

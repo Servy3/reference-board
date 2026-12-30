@@ -1,0 +1,70 @@
+namespace wildwest
+
+// Shared math helpers for the frontier simulation (pure, no I/O).
+
+// Clamp a float into [lo, hi].
+pub fn clamp_f64(v: f64, lo: f64, hi: f64) -> f64 {
+    std.num.clamp(v, lo, hi)
+}
+
+/// Clamp a vital (health/hunger/...) into [0, 100].
+pub fn clamp_vital(v: f64) -> f64 {
+    std.num.clamp(v, 0.0, 100.0)
+}
+
+/// Clamp into [0, 1].
+pub fn clamp01(v: f64) -> f64 {
+    std.num.clamp(v, 0.0, 1.0)
+}
+
+/// Euclidean distance on the ground plane (x/z).
+pub fn dist2d(ax: f64, az: f64, bx: f64, bz: f64) -> f64 {
+    let dx = bx - ax
+    let dz = bz - az
+    (dx * dx + dz * dz).sqrt()
+}
+
+/// Smoothstep 0->1 over [0,1] (clamped hermite).
+pub fn smooth01(t: f64) -> f64 {
+    let s = clamp01(t)
+    s * s * (3.0 - 2.0 * s)
+}
+
+/// Rotate `cur` toward `target` by at most `max_step` (radians, wrapped to ±π).
+pub fn turn_toward(cur: f64, target: f64, max_step: f64) -> f64 {
+    let two_pi = 6.283185307179586
+    let d0 = target - cur
+    let d1 = if d0 > 3.141592653589793 { d0 - two_pi } else { d0 }
+    let d = if d1 < -3.141592653589793 { d1 + two_pi } else { d1 }
+    cur + std.num.clamp(d, -max_step, max_step)
+}
+
+/// Scale a float by 1000 and truncate to i64 — the snapshot wire format
+/// (JS parses these integers back /1000). Keeps Blood strings free of
+/// float-formatting surprises.
+pub fn s1000(v: f64) -> i64 {
+    (v * 1000.0).to_i64()
+}
+
+/// Deterministic LCG (minstd): state in [1, 2147483646].
+/// Returns the next state; pure so tests can assert sequences.
+pub fn rng_next(state: i64) -> i64 {
+    let s = state % 2147483647
+    let base = if s <= 0 { s + 2147483646 } else { s }
+    (base * 48271) % 2147483647
+}
+
+/// Next random float in [0, 1) from the LCG state.
+pub fn rng_f64(state: i64) -> f64 {
+    (rng_next(state) % 100000).to_f64() / 100000.0
+}
+
+/// Random float in [lo, hi) from the LCG state.
+pub fn rng_range(state: i64, lo: f64, hi: f64) -> f64 {
+    lo + rng_f64(state) * (hi - lo)
+}
+
+/// Sign of v as -1/0/1 (float).
+pub fn sign_f64(v: f64) -> f64 {
+    if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 }
+}

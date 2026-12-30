@@ -1,0 +1,34 @@
+namespace wildwest
+
+// Frontier trade: goods, prices, buy/sell rules (pure).
+// Shop UI wiring lands in Phase 4; the rules + tests are real from Phase 1.
+
+@derive(Copy, Eq)
+pub enum Goods {
+    Beans
+    Whiskey
+    Ammo
+    Horseshoes
+    Tonic
+}
+
+pub fn goods_price(g: Goods) -> u64 {
+    match g {
+        .Beans => 12
+        .Whiskey => 8
+        .Ammo => 25
+        .Horseshoes => 15
+        .Tonic => 20
+    }
+}
+
+/// Buy `qty` of a good. Returns (ok, new_money): ok=false leaves money unchanged.
+pub fn buy_goods(money: u64, g: Goods, qty: u64) -> (bool, u64) {
+    let cost = goods_price(g) * qty
+    if cost <= money { (true, money - cost) } else { (false, money) }
+}
+
+/// Sell `qty` of a good at 60% of buy price (rounded down). Returns new money.
+pub fn sell_goods(money: u64, g: Goods, qty: u64) -> u64 {
+    money + (goods_price(g) * qty * 60) / 100
+}

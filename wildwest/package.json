@@ -1,0 +1,19 @@
+{
+  "name": "wildwest-blood",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Wild West adventure — game simulation in Blood (Anomaly), rendered with Three.js. Completely separate from EMBERFALL.",
+  "scripts": {
+    "check": "node test/blood.mjs check",
+    "test": "node test/blood.mjs test",
+    "bench": "node test/blood.mjs bench",
+    "start": "node server/index.js",
+    "smoke": "node test/smoke.mjs"
+  },
+  "dependencies": {
+    "@sigmasd/blood-wasm": "0.0.25",
+    "three": "^0.180.0",
+    "ws": "^8.18.0"
+  }
+}

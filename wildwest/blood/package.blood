@@ -1,0 +1,8 @@
+namespace wildwest
+
+/// Wild West (Blood) — game simulation core.
+/// Native entry (dev machines with the `blood` binary):
+/// `blood build wildwest.main -o wildwest-sim`.
+/// The browser/Node host loads src/*.blood through the WASM compiler
+/// (see test/blood.mjs) — one source of truth, no JS reimplementation of rules.
+pub const VERSION: u64 = 1

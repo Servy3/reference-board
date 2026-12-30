@@ -1,0 +1,32 @@
+namespace wildwest
+
+test "clamp helpers bound values" {
+    assert clamp_f64(5.0, 0.0, 10.0) == 5.0
+    assert clamp_f64(-3.0, 0.0, 10.0) == 0.0
+    assert clamp_f64(30.0, 0.0, 10.0) == 10.0
+    assert clamp_vital(150.0) == 100.0
+    assert clamp01(-0.5) == 0.0
+}
+
+test "turn_toward wraps and rate-limits" {
+    assert turn_toward(0.0, 1.0, 5.0) == 1.0
+    assert turn_toward(0.0, 1.0, 0.25) == 0.25
+    // wrap across ±π: from 3.0 toward -3.0 goes up through π
+    let r = turn_toward(3.0, -3.0, 0.5)
+    assert r > 3.0
+}
+
+test "rng is deterministic and in range" {
+    assert rng_next(12345) == rng_next(12345)
+    assert rng_next(12345) != rng_next(999)
+    let v = rng_f64(42)
+    assert v >= 0.0 && v < 1.0
+    let r = rng_range(7, -6.0, 6.0)
+    assert r >= -6.0 && r < 6.0
+}
+
+test "s1000 scales floats to ints" {
+    assert s1000(1.5) == 1500
+    assert s1000(-2.25) == -2250
+    assert s1000(0.0) == 0
+}

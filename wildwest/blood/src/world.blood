@@ -1,0 +1,107 @@
+namespace wildwest
+
+// Frontier world: terrain height field + the town of Dry Gulch layout.
+// Pure arithmetic (no trig/exp) so the same function runs in checks, tests
+// and the live VM. The JS host asks Blood for the height grid once at boot
+// and for the building layout; per-tick grounding reuses those Blood values.
+
+// World clamp radius (metres from origin) — beyond the mesa ring.
+pub const WORLD_BOUND: f64 = 190.0
+
+/// Lorentzian bump: amp / (1 + (d2 / r2)^2). Smooth hill from plain arithmetic.
+pub fn bump(x: f64, z: f64, cx: f64, cz: f64, amp: f64, rad: f64) -> f64 {
+    let dx = x - cx
+    let dz = z - cz
+    let q = (dx * dx + dz * dz) / (rad * rad)
+    amp / (1.0 + q * q)
+}
+
+/// Terrain height at (x, z). Town plateau is flat (relief fades in past 60 m);
+/// a mesa ring rises at ~175 m; desert hills break the horizon.
+pub fn height_at(x: f64, z: f64) -> f64 {
+    let r = dist2d(x, z, 0.0, 0.0)
+    let relief = smooth01((r - 60.0) / 40.0)
+    let ring_q = (r - 175.0) / 30.0
+    let mesa = 26.0 / (1.0 + ring_q * ring_q)
+    let dune_ring = 1.4 / (1.0 + ((r - 72.0) / 18.0) * ((r - 72.0) / 18.0))
+    let hills = bump(x, z, 120.0, -95.0, 9.0, 55.0)
+        + bump(x, z, -140.0, 85.0, 7.0, 48.0)
+        + bump(x, z, 55.0, 155.0, 6.0, 42.0)
+        + bump(x, z, -90.0, -150.0, 8.0, 52.0)
+    relief * (mesa + dune_ring + hills)
+}
+
+/// Town buildings (Dry Gulch main street along X at z=0).
+/// Model ids: 0 saloon2, 1 hotelBalcony, 2 storeSign, 3 bankColumns,
+/// 4 store1, 5 twoStory, 6 center2, 7 gableHouse, 8 house1, 9 house2.
+/// Sign ids: 0 SALOON, 1 HOTEL, 2 GENERAL STORE, 3 BANK, 4 SHERIFF,
+/// 5 GUNSMITH, 6 TELEGRAPH, 7 CHAPEL.
+pub const BUILDING_COUNT: u64 = 11
+pub const B_MODEL: [u64; 11] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 5]
+pub const B_X: [f64; 11] = [-18.0, -4.0, 10.0, 24.0, -20.0, -8.0, 6.0, 20.0, 34.0, 52.0, 14.0]
+pub const B_Z: [f64; 11] = [11.0, 11.0, 11.0, 11.0, -11.0, -11.0, -11.0, -11.0, -11.0, 9.0, -11.0]
+pub const B_YAW: [f64; 11] = [3.141592653589793, 3.141592653589793, 3.141592653589793, 3.141592653589793, 0.0, 0.0, 0.0, 3.141592653589793, 3.141592653589793, 0.0, 0.0] // gableHouse/house1/house2 fronts are -Z in source (measured)
+pub const B_SIGN: [u64; 11] = [0, 1, 2, 3, 4, 5, 6, 7, 9, 9, 9]
+pub const B_W: [f64; 11] = [8.0, 8.0, 7.0, 7.0, 7.0, 8.0, 7.0, 6.0, 7.0, 9.0, 8.0]
+pub const B_D: [f64; 11] = [6.0, 6.0, 5.0, 5.0, 5.0, 6.0, 5.0, 5.0, 6.0, 7.0, 6.0]
+pub const B_H: [f64; 11] = [7.0, 7.5, 5.0, 6.0, 4.5, 7.0, 6.0, 5.0, 5.0, 5.5, 7.0]
+
+/// Sign text for a sign id (9 = none).
+pub fn sign_text(id: u64) -> str {
+    match id {
+        0 => "SALOON"
+        1 => "HOTEL"
+        2 => "GENERAL STORE"
+        3 => "BANK"
+        4 => "SHERIFF"
+        5 => "GUNSMITH"
+        6 => "TELEGRAPH"
+        7 => "CHAPEL"
+        _ => ""
+    }
+}
+
+/// One layout line: "B model x1000 z1000 yaw1000 sign w1000 d1000 h1000"
+pub fn building_line(i: u64) -> str {
+    "B ${B_MODEL[i]} ${s1000(B_X[i])} ${s1000(B_Z[i])} ${s1000(B_YAW[i])} ${B_SIGN[i]} ${s1000(B_W[i])} ${s1000(B_D[i])} ${s1000(B_H[i])}"
+}
+
+/// Full layout string (newline separated), fetched once by the JS host.
+pub fn layout_str() -> str {
+    let s = building_line(0)
+    for i in 1..BUILDING_COUNT {
+        s = "$s\n${building_line(i)}"
+    }
+    s
+}
+
+/// Circle-vs-building push-out on the XZ plane. Buildings are AABBs centred
+/// at (bx, bz) with half extents (hw, hd); the actor is a circle of radius r.
+/// Returns the corrected (x, z). Pure helper used by every actor step.
+pub fn collide_buildings(x: f64, z: f64, r: f64) -> (f64, f64) {
+    let px = x
+    let pz = z
+    for i in 0..BUILDING_COUNT {
+        let hw = B_W[i] * 0.5 + r
+        let hd = B_D[i] * 0.5 + r
+        let dx = px - B_X[i]
+        let dz = pz - B_Z[i]
+        if dx > -hw && dx < hw && dz > -hd && dz < hd {
+            let ox = hw - (if dx >= 0.0 { dx } else { -dx })
+            let oz = hd - (if dz >= 0.0 { dz } else { -dz })
+            if ox < oz {
+                px = B_X[i] + (if dx >= 0.0 { hw } else { -hw })
+            } else {
+                pz = B_Z[i] + (if dz >= 0.0 { hd } else { -hd })
+            }
+        }
+    }
+    // world bound
+    let d = dist2d(px, pz, 0.0, 0.0)
+    if d > WORLD_BOUND {
+        let s = WORLD_BOUND / d
+        px = px * s
+        pz = pz * s
+    }
+    (px, pz)
+}

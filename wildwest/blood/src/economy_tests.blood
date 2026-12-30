@@ -1,0 +1,24 @@
+namespace wildwest
+
+test "prices are positive and distinct" {
+    assert goods_price(.Beans) == 12
+    assert goods_price(.Ammo) == 25
+    assert goods_price(.Whiskey) < goods_price(.Tonic)
+}
+
+test "buy deducts exact cost" {
+    let r = buy_goods(40, .Beans, 2)
+    assert r.0
+    assert r.1 == 16
+}
+
+test "buy fails without funds and keeps money" {
+    let r = buy_goods(10, .Ammo, 1)
+    assert !r.0
+    assert r.1 == 10
+}
+
+test "sell pays 60 percent" {
+    assert sell_goods(0, .Ammo, 2) == 30
+    assert sell_goods(5, .Whiskey, 1) == 9
+}

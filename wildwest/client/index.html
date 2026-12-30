@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dry Gulch — Wild West (Blood)</title>
+<link rel="stylesheet" href="/style.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "/vendor/three.module.js",
+    "three/addons/": "/vendor/addons/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="app"></div>
+
+<div id="loading">
+  <div class="load-card">
+    <div class="load-title">DRY GULCH</div>
+    <div class="load-sub" id="load-status">Raising timber…</div>
+  </div>
+</div>
+
+<div id="hud" class="hidden">
+  <div id="title-card">
+    <div class="town">DRY GULCH</div>
+    <div class="phase">Wild West · Phase 1 — frontier town</div>
+    <div class="tick" id="hud-tick">Blood tick 0</div>
+  </div>
+
+  <div id="vitals">
+    <div class="vrow"><span>Health</span><div class="bar"><div id="bar-hp" class="fill hp"></div></div></div>
+    <div class="vrow"><span>Stamina</span><div class="bar"><div id="bar-st" class="fill st"></div></div></div>
+    <div class="vrow"><span>Hunger</span><div class="bar"><div id="bar-hu" class="fill hu"></div></div></div>
+    <div class="vrow"><span>Thirst</span><div class="bar"><div id="bar-th" class="fill th"></div></div></div>
+    <div id="money-row">💵 <span id="hud-money">40</span> dollars</div>
+  </div>
+
+  <div id="controls-card">
+    <div><b>Click</b> to look around · <b>W A S D</b> move · <b>Shift</b> sprint</div>
+    <div><b>Mouse wheel</b> zoom · walk Main Street, mind the water tower… (later)</div>
+  </div>
+
+  <div id="hint">Click the scene to take control of the camera.</div>
+</div>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>

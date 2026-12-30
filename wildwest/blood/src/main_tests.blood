@@ -1,0 +1,31 @@
+namespace wildwest
+
+test "initial world spawns the player at the west end of Main Street" {
+    let w = initial_world()
+    assert w.player.x == -34.0
+    assert w.player.z == 0.0
+    assert w.player.hp == 100.0
+    assert w.tick == 0
+}
+
+test "smoke scenario walks down Main Street" {
+    assert smoke_scenario() == 1
+}
+
+test "advance steps in place and returns a snapshot line" {
+    let w = initial_world()
+    let snap = w.advance(0.0, 1.0, 1.5707963267948966, false, 1.0)
+    assert w.tick == 1
+    assert w.time == 1.0
+    assert w.player.x > -34.0
+    assert snap.len() > 100
+}
+
+test "tick advances and snapshot carries actor lines" {
+    let w = initial_world()
+    w = w.step(0.0, 1.0, 1.5707963267948966, false, 1.0 / 30.0)
+    assert w.tick == 1
+    assert w.player.x > -34.0
+    let s = w.snapshot()
+    assert s1000(w.player.x) > -34000
+}

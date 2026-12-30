@@ -1,0 +1,126 @@
+namespace wildwest
+
+// World aggregation + tick + snapshot wire format.
+// The JS host drives `World.step` in batched evaluates (one per server tick);
+// snapshot() renders the whole actor state as text lines the host parses:
+//   P x1000 z1000 yaw1000 hp1000 stam1000 hunger1000 thirst1000 money moving speed1000 tick
+//   N i x1000 z1000 yaw1000 moving roleId
+
+pub const NPC_COUNT: u64 = 12
+
+@derive(Copy)
+pub struct World {
+    pub player: Player
+    pub npcs: [Npc; 12]
+    pub time: f64
+    pub tick: u64
+}
+
+/// The opening world: player at the west end of Main Street, townsfolk at
+/// their posts around Dry Gulch.
+pub fn initial_world() -> World {
+    let npcs: [Npc; 12] = [
+        new_npc(-19.0, -6.5, 0.0, .Sheriff, 12345),
+        new_npc(-15.0, -6.0, 0.4, .Deputy, 6789),
+        new_npc(-17.0, 7.0, 3.141592653589793, .Barkeeper, 24680),
+        new_npc(10.0, 7.5, 3.141592653589793, .Merchant, 13579),
+        new_npc(52.0, 15.0, 3.141592653589793, .Rancher, 11223),
+        new_npc(30.0, -17.0, 0.0, .Miner, 44556),
+        new_npc(-4.0, 7.0, 3.141592653589793, .Townsfolk, 77889),
+        new_npc(6.0, -7.0, 0.0, .Townsfolk, 99001),
+        new_npc(22.0, 7.5, 3.141592653589793, .Townsfolk, 31415),
+        new_npc(-30.0, -5.0, 0.3, .Townsfolk, 27182),
+        new_npc(44.0, -8.0, -0.4, .Townsfolk, 16180),
+        new_npc(0.0, 13.0, 3.141592653589793, .Townsfolk, 14142)
+    ]
+    World {
+        player: new_player(-34.0, 0.0, 1.5707963267948966),
+        npcs: npcs,
+        time: 0.0,
+        tick: 0
+    }
+}
+
+/// Advance the whole world by dt seconds (substepped at <= 1/30 s inside Blood:
+/// player movement + survival, NPC wander, building collision for everyone).
+pub fn World.step(mut w: World, ix: f64, iz: f64, cam_yaw: f64, sprint: bool, dt: f64) -> World {
+    let steps = (dt * 30.0).to_u64() + 1
+    if steps > 8 { steps = 8 }
+    if steps < 1 { steps = 1 }
+    let h = dt / steps.to_f64()
+    for _s in 0..steps {
+        w.player = w.player.step(ix, iz, cam_yaw, sprint, h)
+        let pc = collide_buildings(w.player.x, w.player.z, 0.45)
+        w.player.x = pc.0
+        w.player.z = pc.1
+        for i in 0..NPC_COUNT {
+            let n = w.npcs[i].step(h)
+            let nc = collide_buildings(n.x, n.z, 0.4)
+            n.x = nc.0
+            n.z = nc.1
+            w.npcs[i] = n
+        }
+    }
+    w.time = w.time + dt
+    w.tick = w.tick + 1
+    w
+}
+
+/// Full actor-state snapshot as text lines (see header for format).
+pub fn World.snapshot(w: World) -> str {
+    let p = w.player
+    let pm: u64 = if p.moving { 1 } else { 0 }
+    let s = "P ${s1000(p.x)} ${s1000(p.z)} ${s1000(p.yaw)} ${s1000(p.hp)} ${s1000(p.stamina)} ${s1000(p.hunger)} ${s1000(p.thirst)} ${p.money} $pm ${s1000(p.speed_now)} ${w.tick}"
+    for i in 0..NPC_COUNT {
+        let n = w.npcs[i]
+        let nm: u64 = if n.moving { 1 } else { 0 }
+        s = "$s\nN $i ${s1000(n.x)} ${s1000(n.z)} ${s1000(n.yaw)} $nm ${role_id(n.role)}"
+    }
+    s
+}
+
+/// Terrain height grid for the renderer: rows z=-200..200 step 8 (51 rows),
+/// values x=-200..200 step 8, s1000 ints, space separated. One-time boot cost.
+pub fn height_grid_str() -> str {
+    let s = ""
+    let row: u64 = 0
+    while row <= 50 {
+        let z = -200.0 + row.to_f64() * 8.0
+        let line = ""
+        let col: u64 = 0
+        while col <= 50 {
+            let x = -200.0 + col.to_f64() * 8.0
+            let v = s1000(height_at(x, z))
+            if col == 0 { line = "$v" } else { line = "$line $v" }
+            col = col + 1
+        }
+        if row == 0 { s = line } else { s = "$s\n$line" }
+        row = row + 1
+    }
+    s
+}
+
+/// Host-batch entry: step the world in place (Blood `mut` methods mutate
+/// their receiver) and return the wire snapshot. The Node host issues this
+/// as ONE single-expression REPL evaluate per network batch, so the returned
+/// string arrives as the evaluate result text. Never escapes into game code.
+pub fn World.advance(mut w: World, ix: f64, iz: f64, cam_yaw: f64, sprint: bool, dt: f64) -> str {
+    w.step(ix, iz, cam_yaw, sprint, dt)
+    w.snapshot()
+}
+
+/// Cross-module smoke: walk east for 4 s of sim time; the player must have
+/// travelled down Main Street without hitting a building.
+pub fn smoke_scenario() -> u64 {
+    let w = initial_world()
+    for _i in 0..120 {
+        w = w.step(0.0, 1.0, 1.5707963267948966, false, 1.0 / 30.0)
+    }
+    if w.player.x > -20.0 { 1 } else { 0 }
+}
+
+/// Native entry point (dev machines with the `blood` binary):
+/// `blood build wildwest.main -o wildwest-sim`.
+pub fn main() -> u8 {
+    if smoke_scenario() == 1 { 0 } else { 1 }
+}

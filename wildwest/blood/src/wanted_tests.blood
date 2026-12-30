@@ -1,0 +1,39 @@
+namespace wildwest
+
+test "stars follow heat thresholds" {
+    let w = new_wanted()
+    assert w.stars() == 0
+    w = w.add_heat(10.0)
+    assert w.stars() == 1
+    w = w.add_heat(25.0)
+    assert w.stars() == 2
+    w = w.add_heat(200.0)
+    assert w.stars() == 5
+}
+
+test "heat decays slower in town" {
+    // NOTE: Blood `mut` methods mutate their receiver in place and return it,
+    // so each decay needs its own instance.
+    let wa0 = new_wanted()
+    let wa = wa0.add_heat(50.0)
+    let town = wa.decay(10.0, true)
+    let wb0 = new_wanted()
+    let wb = wb0.add_heat(50.0)
+    let wild = wb.decay(10.0, false)
+    assert town.heat > wild.heat
+    assert town.heat < 50.0
+}
+
+test "fine is fifty per star" {
+    let w0 = new_wanted()
+    let w = w0.add_heat(35.0)
+    assert w.fine() == 100
+}
+
+test "reputation clamps to [-100, 100]" {
+    let w0 = new_wanted()
+    let w = w0.add_rep(250)
+    assert w.rep == 100
+    let w2 = w.add_rep(-400)
+    assert w2.rep == -100
+}

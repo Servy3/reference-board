@@ -1,0 +1,38 @@
+namespace wildwest
+
+test "forward input moves along camera facing" {
+    // cam_yaw = π/2 -> forward is +X in world
+    let p0 = new_player(0.0, 0.0, 1.5707963267948966)
+    let p1 = p0.step(0.0, 1.0, 1.5707963267948966, false, 1.0)
+    assert p1.x > 3.0 && p1.x < 5.0
+    assert p1.z > -0.01 && p1.z < 0.01
+    assert p1.moving
+}
+
+test "sprint drains stamina, idle restores it" {
+    // NOTE: Blood `mut` methods mutate their receiver in place and return it,
+    // so capture scalars before stepping again.
+    let p0 = new_player(0.0, 0.0, 0.0)
+    let p1 = p0.step(0.0, 1.0, 0.0, true, 1.0)
+    assert p1.stamina == 84.0
+    assert p1.stamina < 95.0
+    let s1 = p1.stamina
+    let p2 = p1.step(0.0, 0.0, 0.0, false, 1.0)
+    assert p2.stamina > s1
+    assert !p2.moving
+}
+
+test "starving drains hp" {
+    let p = new_player(0.0, 0.0, 0.0)
+    p.hunger = 0.0
+    let p1 = p.step(0.0, 0.0, 0.0, false, 2.0)
+    assert p1.hp < 100.0
+}
+
+test "turning follows movement direction" {
+    let p0 = new_player(0.0, 0.0, 0.0)
+    // strafe right with cam_yaw 0 -> world +X, yaw should swing toward π/2
+    let p1 = p0.step(1.0, 0.0, 0.0, false, 0.5)
+    assert p1.x > 0.5
+    assert p1.yaw > 0.5 && p1.yaw < 1.6
+}

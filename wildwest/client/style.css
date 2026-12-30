@@ -1,0 +1,69 @@
+/* Dry Gulch (Wild West Phase 1) — HUD styling. Western parchment/wood theme. */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #1a120b; }
+#app, #app canvas { width: 100%; height: 100%; display: block; }
+
+.hidden { display: none !important; }
+
+#loading {
+  position: fixed; inset: 0; z-index: 40;
+  display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(ellipse at 50% 40%, #3a2817 0%, #17100a 70%);
+  transition: opacity .6s ease;
+}
+#loading.done { opacity: 0; pointer-events: none; }
+.load-card {
+  text-align: center; color: #f0dcb4;
+  border: 2px solid #8a6b42; border-radius: 6px;
+  padding: 26px 44px; background: rgba(24, 16, 9, .82);
+  box-shadow: 0 10px 40px rgba(0,0,0,.6);
+}
+.load-title { font-family: Georgia, 'Times New Roman', serif; font-size: 44px; letter-spacing: 6px; font-weight: bold; color: #ffdf9e; }
+.load-sub { margin-top: 10px; font-family: Georgia, serif; font-style: italic; font-size: 16px; color: #cdb287; }
+
+#hud { position: fixed; inset: 0; z-index: 20; pointer-events: none; font-family: Georgia, 'Times New Roman', serif; }
+
+#title-card {
+  position: absolute; top: 16px; left: 16px;
+  color: #f5e3ba;
+  background: linear-gradient(180deg, rgba(43,29,16,.88), rgba(30,20,11,.88));
+  border: 1px solid #8a6b42; border-radius: 6px;
+  padding: 10px 16px 8px; min-width: 210px;
+  box-shadow: 0 6px 18px rgba(0,0,0,.45);
+}
+#title-card .town { font-size: 26px; font-weight: bold; letter-spacing: 4px; color: #ffdf9e; }
+#title-card .phase { font-size: 12.5px; font-style: italic; color: #d8bd8d; margin-top: 1px; }
+#title-card .tick { font-size: 11.5px; color: #a98f63; margin-top: 4px; font-family: Menlo, Consolas, monospace; }
+
+#vitals {
+  position: absolute; left: 16px; bottom: 16px; width: 250px;
+  background: linear-gradient(180deg, rgba(43,29,16,.88), rgba(30,20,11,.88));
+  border: 1px solid #8a6b42; border-radius: 6px; padding: 12px 14px;
+  color: #e9d5a8; box-shadow: 0 6px 18px rgba(0,0,0,.45);
+}
+.vrow { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12.5px; }
+.vrow span { width: 52px; text-align: right; color: #d8bd8d; }
+.vrow .bar { flex: 1; height: 12px; background: #17100a; border: 1px solid #6d5432; border-radius: 3px; overflow: hidden; }
+.vrow .fill { height: 100%; width: 100%; transition: width .3s ease; }
+.fill.hp { background: linear-gradient(90deg, #9c3b2e, #c4543f); }
+.fill.st { background: linear-gradient(90deg, #7a8c3f, #a3b85e); }
+.fill.hu { background: linear-gradient(90deg, #b07f2e, #d9a84a); }
+.fill.th { background: linear-gradient(90deg, #3f6d8c, #5e97b8); }
+#money-row { margin-top: 8px; font-size: 15px; color: #ffdf9e; }
+
+#controls-card {
+  position: absolute; right: 16px; bottom: 16px;
+  background: linear-gradient(180deg, rgba(43,29,16,.85), rgba(30,20,11,.85));
+  border: 1px solid #8a6b42; border-radius: 6px; padding: 10px 14px;
+  color: #d8bd8d; font-size: 13px; line-height: 1.55;
+  box-shadow: 0 6px 18px rgba(0,0,0,.45); max-width: 340px;
+}
+#controls-card b { color: #ffdf9e; }
+
+#hint {
+  position: absolute; left: 50%; bottom: 90px; transform: translateX(-50%);
+  color: #ffe9bb; font-size: 15px; font-style: italic;
+  text-shadow: 0 2px 8px rgba(0,0,0,.8);
+  background: rgba(24,16,9,.55); padding: 6px 16px; border-radius: 20px;
+  border: 1px solid rgba(138,107,66,.6);
+}

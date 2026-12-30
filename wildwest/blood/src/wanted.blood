@@ -1,0 +1,51 @@
+namespace wildwest
+
+// Wanted level + reputation rules. Crime wiring (robberies, assaults)
+// lands in Phase 4; the heat/rep math and its tests are real now.
+
+@derive(Copy)
+pub struct Wanted {
+    pub heat: f64
+    pub rep: i64
+}
+
+pub fn new_wanted() -> Wanted {
+    Wanted { heat: 0.0, rep: 0 }
+}
+
+/// Stars from heat: 0 below 10, then every threshold +1 up to 5.
+pub fn Wanted.stars(w: Wanted) -> u64 {
+    if w.heat < 10.0 { 0 }
+    else if w.heat < 30.0 { 1 }
+    else if w.heat < 60.0 { 2 }
+    else if w.heat < 110.0 { 3 }
+    else if w.heat < 170.0 { 4 }
+    else { 5 }
+}
+
+pub fn Wanted.add_heat(mut w: Wanted, amt: f64) -> Wanted {
+    w.heat = w.heat + amt
+    if w.heat < 0.0 { w.heat = 0.0 }
+    w
+}
+
+/// Heat cools over time; slower in town (witnesses) than in the wild.
+pub fn Wanted.decay(mut w: Wanted, dt: f64, in_town: bool) -> Wanted {
+    let rate = if in_town { 0.4 } else { 1.2 }
+    w.heat = w.heat - rate * dt
+    if w.heat < 0.0 { w.heat = 0.0 }
+    w
+}
+
+/// Reputation clamped to [-100, 100].
+pub fn Wanted.add_rep(mut w: Wanted, amt: i64) -> Wanted {
+    w.rep = w.rep + amt
+    if w.rep > 100 { w.rep = 100 }
+    if w.rep < -100 { w.rep = -100 }
+    w
+}
+
+/// Court fine for the current stars ($50 per star).
+pub fn Wanted.fine(w: Wanted) -> u64 {
+    w.stars() * 50
+}

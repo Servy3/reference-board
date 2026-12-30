@@ -1,0 +1,77 @@
+namespace wildwest
+
+// The player gunslinger: position + survival vitals + money.
+// Movement math lives here (Blood owns the rules); the JS host only
+// sends camera-relative wish input and renders the resulting state.
+
+@derive(Copy)
+pub struct Player {
+    pub x: f64
+    pub z: f64
+    pub yaw: f64
+    pub hp: f64
+    pub stamina: f64
+    pub hunger: f64
+    pub thirst: f64
+    pub money: u64
+    pub moving: bool
+    pub speed_now: f64
+}
+
+pub const WALK_SPEED: f64 = 4.2
+pub const SPRINT_SPEED: f64 = 7.4
+
+pub fn new_player(x: f64, z: f64, yaw: f64) -> Player {
+    Player {
+        x: x, z: z, yaw: yaw,
+        hp: 100.0, stamina: 100.0, hunger: 100.0, thirst: 100.0,
+        money: 40, moving: false, speed_now: 0.0
+    }
+}
+
+/// One player step. ix = strafe right (+), iz = forward (+), both camera-relative
+/// (analog magnitude <= ~1). Sprint needs stamina. Survival drains slowly;
+/// starving/dehydration hurts. Returns the new player (collision is applied
+/// by the world step afterwards).
+pub fn Player.step(mut p: Player, ix: f64, iz: f64, cam_yaw: f64, sprint: bool, dt: f64) -> Player {
+    let len2 = ix * ix + iz * iz
+    let mag0 = len2.sqrt()
+    let mag = if mag0 > 1.0 { 1.0 } else { mag0 }
+    let want_move = mag > 0.01
+    let sprinting = sprint && want_move && p.stamina > 2.0
+    let speed = if sprinting { SPRINT_SPEED } else { WALK_SPEED }
+    if want_move {
+        let nx = ix / mag0
+        let nz = iz / mag0
+        let s = cam_yaw.sin()
+        let c = cam_yaw.cos()
+        // camera-relative wish -> world direction for yaw convention F=(sin,cos)
+        let wx = nz * s + nx * c
+        let wz = nz * c - nx * s
+        p.x = p.x + wx * speed * mag * dt
+        p.z = p.z + wz * speed * mag * dt
+        let face = wx.atan2(wz)
+        p.yaw = turn_toward(p.yaw, face, 10.0 * dt)
+        p.speed_now = speed * mag
+    } else {
+        p.speed_now = 0.0
+    }
+    p.moving = want_move
+    // stamina: sprint drains, moving walks recover slowly, idle recovers faster
+    if sprinting {
+        p.stamina = p.stamina - 16.0 * dt
+    } else if want_move {
+        p.stamina = p.stamina + 7.0 * dt
+    } else {
+        p.stamina = p.stamina + 16.0 * dt
+    }
+    p.stamina = clamp_vital(p.stamina)
+    // survival drains (very slow: full bars last ~15 minutes of play)
+    p.hunger = clamp_vital(p.hunger - dt * (100.0 / 900.0))
+    p.thirst = clamp_vital(p.thirst - dt * (100.0 / 700.0))
+    if p.hunger <= 0.0 || p.thirst <= 0.0 {
+        p.hp = p.hp - 2.0 * dt
+    }
+    p.hp = clamp_vital(p.hp)
+    p
+}

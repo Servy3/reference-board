@@ -1,0 +1,80 @@
+namespace wildwest
+
+// Townsfolk agents: deterministic wander around a home anchor with idle
+// pauses. All decisions are Blood; the host renders positions/poses.
+
+@derive(Copy, Eq)
+pub enum Role {
+    Sheriff
+    Deputy
+    Barkeeper
+    Merchant
+    Rancher
+    Miner
+    Townsfolk
+}
+
+pub fn role_id(role: Role) -> u64 {
+    match role {
+        .Sheriff => 0
+        .Deputy => 1
+        .Barkeeper => 2
+        .Merchant => 3
+        .Rancher => 4
+        .Miner => 5
+        .Townsfolk => 6
+    }
+}
+
+@derive(Copy)
+pub struct Npc {
+    pub x: f64
+    pub z: f64
+    pub yaw: f64
+    pub home_x: f64
+    pub home_z: f64
+    pub tx: f64
+    pub tz: f64
+    pub wait: f64
+    pub rng: i64
+    pub role: Role
+    pub moving: bool
+}
+
+pub const NPC_WALK_SPEED: f64 = 1.35
+pub const NPC_WANDER_RADIUS: f64 = 6.0
+
+pub fn new_npc(x: f64, z: f64, yaw: f64, role: Role, seed: i64) -> Npc {
+    Npc {
+        x: x, z: z, yaw: yaw,
+        home_x: x, home_z: z, tx: x, tz: z,
+        wait: 1.0, rng: seed, role: role, moving: false
+    }
+}
+
+/// One NPC step: wait out idle timers, walk to the current target, on arrival
+/// pick a new wander target near home (LCG) and pause. Turning is rate-limited.
+pub fn Npc.step(mut n: Npc, dt: f64) -> Npc {
+    n.rng = rng_next(n.rng)
+    if n.wait > 0.0 {
+        n.wait = n.wait - dt
+        n.moving = false
+        return n
+    }
+    let dx = n.tx - n.x
+    let dz = n.tz - n.z
+    let d = (dx * dx + dz * dz).sqrt()
+    if d < 0.6 {
+        n.tx = n.home_x + rng_range(n.rng, -NPC_WANDER_RADIUS, NPC_WANDER_RADIUS)
+        n.tz = n.home_z + rng_range(rng_next(n.rng), -NPC_WANDER_RADIUS, NPC_WANDER_RADIUS)
+        n.wait = rng_range(rng_next(rng_next(n.rng)), 0.5, 4.0)
+        n.moving = false
+        return n
+    }
+    let face = dx.atan2(dz)
+    n.yaw = turn_toward(n.yaw, face, 6.0 * dt)
+    n.x = n.x + n.yaw.sin() * NPC_WALK_SPEED * dt
+    n.z = n.z + n.yaw.cos() * NPC_WALK_SPEED * dt
+    n.moving = true
+    n
+}

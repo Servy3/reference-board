@@ -1,0 +1,29 @@
+namespace wildwest
+
+test "npc walks toward its target then picks a new one near home" {
+    let n = new_npc(0.0, 0.0, 0.0, .Townsfolk, 777)
+    n.wait = 0.0
+    n.tx = 3.0
+    n.tz = 0.0
+    let i: u64 = 0
+    while i < 200 {
+        n = n.step(1.0 / 30.0)
+        i = i + 1
+    }
+    // after reaching (3,0) it must have re-targeted within wander radius of home
+    assert n.tx > -6.0 && n.tx < 6.0
+    assert n.tz > -6.0 && n.tz < 6.0
+    assert n.x > -7.0 && n.x < 7.0
+}
+
+test "npc waits out idle timers without moving" {
+    let n0 = new_npc(5.0, 5.0, 0.0, .Sheriff, 4242)
+    let n1 = n0.step(0.5)
+    assert n1.x == 5.0 && n1.z == 5.0
+    assert !n1.moving
+}
+
+test "role ids are stable" {
+    assert role_id(.Sheriff) == 0
+    assert role_id(.Townsfolk) == 6
+}
